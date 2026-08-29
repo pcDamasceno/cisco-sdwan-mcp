@@ -55,6 +55,43 @@ async def _confirmed(ctx: Context, prompt: str, confirm: bool) -> tuple[bool, st
     return False, "Cancelled by the user — no change was made."
 
 
+async def _config_group_conflicts(device_variables: list[dict]) -> list[dict]:
+    """Targets that a config group already manages — attaching would clash.
+
+    vManage lets a template attach to such a device and the result is two
+    owners fighting over its configuration, so this is checked up front and
+    refused outright rather than warned about. Devices absent from the
+    WAN-edge inventory (controllers, unknown IDs) are not flagged; vManage
+    validates those itself.
+    """
+    from cisco_sdwan_mcp.sdwan.formatting import match_device
+    from cisco_sdwan_mcp.tools.config_group_tools import (
+        VEDGE_INVENTORY_PATH,
+        config_group_name_from,
+    )
+
+    client = await get_client()
+    inventory = await client.get_data(VEDGE_INVENTORY_PATH)
+
+    conflicts = []
+    for entry in device_variables:
+        identifier = str(entry.get("csv-deviceId")
+                         or entry.get("csv-host-name") or "").strip()
+        if not identifier:
+            continue
+        record = next((r for r in inventory if match_device(r, identifier)), None)
+        if record is None:
+            continue
+        group_name = config_group_name_from(record.get("managed-by"))
+        if group_name:
+            conflicts.append({
+                "device": record.get("host-name") or identifier,
+                "uuid": record.get("uuid") or record.get("chasisNumber"),
+                "config_group": group_name,
+            })
+    return conflicts
+
+
 @sdwan_tool
 async def attach_device_template(
     template_id: str,
@@ -79,6 +116,22 @@ async def attach_device_template(
         return {
             "error": "NoDevices",
             "message": "device_variables is empty — nothing to attach.",
+        }
+
+    conflicts = await _config_group_conflicts(device_variables)
+    if conflicts:
+        return {
+            "error": "ConfigGroupManaged",
+            "applied": False,
+            "message": (
+                "Refusing to attach a device template: these devices are "
+                "managed by a config group, and attaching a template would "
+                "fight the group for ownership of their configuration. "
+                "Change them through their group's feature profiles "
+                "(update_parcel / update_cli_addon_config) and "
+                "deploy_config_group instead."
+            ),
+            "config_group_managed": conflicts,
         }
 
     hostnames = [

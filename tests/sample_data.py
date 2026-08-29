@@ -180,6 +180,177 @@ VSMART_POLICIES = [
     },
 ]
 
+CONFIG_GROUPS = [
+    {
+        "name": "CG_SITE_1",
+        "id": "cg-0001",
+        "description": "Site 1 branch group",
+        "solution": "sdwan",
+        "numberOfDevices": 1,
+        "numberOfDevicesUpToDate": 0,
+        "version": 4,
+        "profiles": [
+            {"type": "system", "name": "SYS_PROF_1", "id": "prof-sys-1"},
+            {"type": "cli", "name": "CLI_Addon_1", "id": "prof-cli-1"},
+            {"type": "transport", "name": "TRANSP_PROF_1", "id": "prof-tr-1"},
+        ],
+    },
+    {
+        "name": "CG_SITE_2",
+        "id": "cg-0002",
+        "solution": "sdwan",
+        "numberOfDevices": 0,
+        "numberOfDevicesUpToDate": 0,
+        "profiles": [],
+    },
+]
+
+CG_ASSOCIATED = {
+    "devices": [
+        {
+            "id": "C8K-AAAA-0001",
+            "host-name": "BR1-EDGE1",
+            "site-id": "1001",
+            "deviceModel": "vedge-C8000V",
+            "deviceIP": "10.0.0.11",
+            "device-lock": "Yes",
+            "configStatusMessage": "In Sync",
+            "configGroupUpToDate": "False",
+            "isDeployable": True,
+            "tags": ["EdgeDevice_01"],
+        }
+    ]
+}
+
+CG_VARIABLES = {
+    "family": "sdwan",
+    "devices": [
+        {
+            "device-id": "C8K-AAAA-0001",
+            "variables": [
+                {"name": "system_ip", "value": "10.0.0.11"},
+                {"name": "host_name", "value": "BR1-EDGE1"},
+            ],
+        }
+    ],
+}
+
+CLI_PROFILES = [
+    {"profileId": "prof-cli-1", "profileName": "CLI_Addon_1",
+     "profileType": "cli", "solution": "sdwan"},
+]
+
+SYSTEM_PROFILES = [
+    {"profileId": "prof-sys-1", "profileName": "SYS_PROF_1",
+     "profileType": "system", "solution": "sdwan"},
+]
+
+SYSTEM_PROFILE_DETAILS = {
+    "profileId": "prof-sys-1",
+    "profileName": "SYS_PROF_1",
+    "profileType": "system",
+    "solution": "sdwan",
+    "profileParcelCount": 1,
+    "associatedProfileParcels": [
+        {
+            "parcelType": "global",
+            "parcelId": "parcel-global-1",
+            "payload": {"name": "GLOBAL_1"},
+        }
+    ],
+}
+
+CLI_PROFILE_DETAILS = {
+    "profileId": "prof-cli-1",
+    "profileName": "CLI_Addon_1",
+    "profileType": "cli",
+    "profileParcelCount": 1,
+    "associatedProfileParcels": [
+        {
+            "parcelType": "config",
+            "parcelId": "parcel-cli-1",
+            "payload": {"name": "Add_on_CLI"},
+        }
+    ],
+}
+
+GLOBAL_PARCEL = {
+    "parcelId": "parcel-global-1",
+    "parcelType": "global",
+    "payload": {
+        "name": "GLOBAL_1",
+        "description": "globals",
+        "data": {
+            "services_global": {
+                "services_ip": {
+                    "servicesGlobalServicesIpCdp": {
+                        "optionType": "default", "value": True,
+                    },
+                }
+            }
+        },
+    },
+}
+
+CLI_PARCEL = {
+    "parcelId": "parcel-cli-1",
+    "parcelType": "config",
+    "payload": {
+        "name": "Add_on_CLI",
+        "description": " ",
+        "data": {"config": "ip name-server 192.0.2.53"},
+    },
+}
+
+#: WAN-edge inventory as a config-group fabric reports it: membership shows
+#: up as "managed-by", not as a configGroupName field.
+CG_VEDGES = [
+    {
+        "host-name": "BR1-EDGE1",
+        "uuid": "C8K-AAAA-0001",
+        "chasisNumber": "C8K-AAAA-0001",
+        "deviceIP": "10.0.0.11",
+        "site-id": "1001",
+        "deviceModel": "vedge-C8000V",
+        "managed-by": "Config-Group CG_SITE_1",
+        "configOperationMode": "vmanage",
+        "device-lock": "Yes",
+        "configStatusMessage": "In Sync",
+    },
+    {
+        "host-name": "BR2-EDGE1",
+        "uuid": "C8K-AAAA-0002",
+        "deviceIP": "10.0.0.12",
+        "site-id": "1002",
+        "deviceModel": "vedge-C8000V",
+        "managed-by": "CLI",
+    },
+]
+
+#: Routes covering the config-group and feature-profile tool surface.
+CONFIG_GROUP_ROUTES = {
+    "/dataservice/device": {"data": DEVICES},
+    "/dataservice/system/device/vedges": {"data": CG_VEDGES},
+    "/dataservice/v1/config-group": {"data": CONFIG_GROUPS},
+    "/dataservice/v1/config-group/cg-0001/device/associate": CG_ASSOCIATED,
+    "/dataservice/v1/config-group/cg-0001/device/variables": CG_VARIABLES,
+    "/dataservice/v1/config-group/cg-0002/device/associate": {"devices": []},
+    "/dataservice/v1/feature-profile/sdwan/system": {"data": SYSTEM_PROFILES},
+    "/dataservice/v1/feature-profile/sdwan/transport": {"data": []},
+    "/dataservice/v1/feature-profile/sdwan/service": {"data": []},
+    "/dataservice/v1/feature-profile/sdwan/cli": {"data": CLI_PROFILES},
+    "/dataservice/v1/feature-profile/sdwan/policy-object": {"data": []},
+    "/dataservice/v1/feature-profile/sdwan/system/prof-sys-1": SYSTEM_PROFILE_DETAILS,
+    "/dataservice/v1/feature-profile/sdwan/cli/prof-cli-1": CLI_PROFILE_DETAILS,
+    "/dataservice/v1/feature-profile/sdwan/system/prof-sys-1/global/parcel-global-1":
+        GLOBAL_PARCEL,
+    "/dataservice/v1/feature-profile/sdwan/cli/prof-cli-1/config/parcel-cli-1":
+        CLI_PARCEL,
+    "/dataservice/template/config/running/C8K-AAAA-0001": {
+        "config": "system\n host-name BR1-EDGE1\n!"
+    },
+}
+
 #: Routes covering the read-only tool surface.
 READ_ROUTES = {
     "/dataservice/device": {"data": DEVICES},

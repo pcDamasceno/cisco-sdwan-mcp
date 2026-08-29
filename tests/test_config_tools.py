@@ -27,6 +27,9 @@ ACTIVATE_PATH = "/dataservice/template/policy/vsmart/activate/pol-002"
 WRITE_ROUTES = {
     "/dataservice/template/device": {"data": DEVICE_TEMPLATES},
     "/dataservice/template/policy/vsmart": {"data": VSMART_POLICIES},
+    # attach_device_template consults the WAN-edge inventory to refuse
+    # config-group-managed targets; none of these devices are.
+    "/dataservice/system/device/vedges": {"data": []},
     ATTACH_PATH: {"id": "task-abc"},
     ACTIVATE_PATH: {"id": "task-def"},
     "/dataservice/device/action/status/task-abc": {
@@ -130,6 +133,33 @@ async def test_attach_rejects_an_empty_device_list(vmanage):
     )
 
     assert result["error"] == "NoDevices"
+
+
+async def test_attach_refuses_config_group_managed_devices(vmanage_factory):
+    routes = dict(WRITE_ROUTES)
+    routes["/dataservice/system/device/vedges"] = {
+        "data": [{
+            "host-name": "BR1-EDGE1",
+            "uuid": "C8K-AAAA-0001",
+            "managed-by": "Config-Group CG_SITE_1",
+            "configOperationMode": "vmanage",
+            "device-lock": "Yes",
+        }]
+    }
+    fake, _ = vmanage_factory(routes)
+
+    result = await call(
+        "attach_device_template",
+        {"template_id": "tmpl-001", "device_variables": DEVICE_VARIABLES,
+         "confirm": True},
+    )
+
+    assert result["error"] == "ConfigGroupManaged"
+    assert result["config_group_managed"] == [
+        {"device": "BR1-EDGE1", "uuid": "C8K-AAAA-0001",
+         "config_group": "CG_SITE_1"}
+    ]
+    assert ATTACH_PATH not in fake.paths()
 
 
 # ---------------------------------------------------------------------------

@@ -32,8 +32,15 @@ READ_TOOLS = {
     "get_tunnel_statistics", "find_degraded_tunnels", "get_interface_statistics",
     "list_device_templates", "get_device_template", "list_feature_templates",
     "list_policies", "get_template_input_variables",
+    "list_config_groups", "get_config_group", "get_device_config_group",
+    "get_config_group_device_variables", "list_feature_profiles",
+    "get_feature_profile", "get_parcel", "get_parcel_schema",
+    "get_device_running_config",
 }
-WRITE_TOOLS = {"attach_device_template", "activate_vsmart_policy", "get_task_status"}
+WRITE_TOOLS = {
+    "attach_device_template", "activate_vsmart_policy", "get_task_status",
+    "update_parcel", "update_cli_addon_config", "deploy_config_group",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -84,6 +91,9 @@ def _registered_tools(**env_overrides: str) -> set[str]:
     )
     env = {k: v for k, v in os.environ.items() if not k.startswith("SDWAN_")}
     env["PYTHONPATH"] = str(REPO_ROOT)
+    # Keep a developer's .env (which may enable writes) out of the subprocess —
+    # os.devnull is not a regular file, so the loader skips it.
+    env["SDWAN_ENV_FILE"] = os.devnull
     env.update(env_overrides)
 
     result = subprocess.run(

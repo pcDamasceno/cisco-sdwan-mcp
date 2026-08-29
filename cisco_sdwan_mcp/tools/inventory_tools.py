@@ -84,7 +84,24 @@ async def get_device(device: str, detailed: bool = True) -> dict:
             "known_devices": known[:25],
         }
 
-    return {"device": project(matches, DEVICE_FIELDS, detailed=detailed)[0]}
+    result = {"device": project(matches, DEVICE_FIELDS, detailed=detailed)[0]}
+
+    # WAN edges also report how they are managed (config group, template or
+    # CLI) — that lives on the inventory record, not the status record, and it
+    # decides which write tools may touch the device.
+    if str(matches[0].get("device-type", "")).lower() == "vedge":
+        from cisco_sdwan_mcp.tools.config_group_tools import find_vedge_record
+
+        inventory = await find_vedge_record(client, device)
+        if inventory is not None:
+            result["management"] = {
+                key: inventory.get(key)
+                for key in ("managed-by", "configOperationMode", "device-lock",
+                            "configStatusMessage", "template")
+                if inventory.get(key) is not None
+            }
+
+    return result
 
 
 @sdwan_tool

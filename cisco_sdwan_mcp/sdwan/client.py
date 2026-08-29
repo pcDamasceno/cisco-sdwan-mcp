@@ -258,6 +258,10 @@ class VManageClient:
                    params: dict[str, Any] | None = None) -> Any:
         return await self.request("POST", path, params=params, json=json)
 
+    async def put(self, path: str, json: Any = None,
+                  params: dict[str, Any] | None = None) -> Any:
+        return await self.request("PUT", path, params=params, json=json)
+
     async def get_data(self, path: str, params: dict[str, Any] | None = None) -> list[dict]:
         """GET an endpoint and unwrap vManage's ``{"data": [...]}`` envelope."""
         payload = await self.get(path, params=params)

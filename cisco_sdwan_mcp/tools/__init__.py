@@ -15,6 +15,7 @@ import logging
 from cisco_sdwan_mcp.sdwan.config import writes_enabled
 from cisco_sdwan_mcp.tools import (  # noqa: F401
     alarm_tools,
+    config_group_tools,
     inventory_tools,
     monitoring_tools,
     statistics_tools,
@@ -24,7 +25,10 @@ from cisco_sdwan_mcp.tools import (  # noqa: F401
 logger = logging.getLogger(__name__)
 
 if writes_enabled():
-    from cisco_sdwan_mcp.tools import config_tools  # noqa: F401
+    from cisco_sdwan_mcp.tools import (  # noqa: F401
+        config_group_write_tools,
+        config_tools,
+    )
 
     logger.warning(
         "SDWAN_ENABLE_WRITES=true — configuration-changing tools are registered. "

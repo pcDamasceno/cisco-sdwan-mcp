@@ -52,7 +52,8 @@ approve it.
 | **Alarms & events** | `get_alarm_summary`, `list_alarms`, `list_events` |
 | **Path quality** | `find_degraded_tunnels`, `get_tunnel_statistics`, `get_interface_statistics` |
 | **Templates & policy** | `list_device_templates`, `get_device_template`, `list_feature_templates`, `list_policies`, `get_template_input_variables` |
-| **Configuration** *(opt-in)* | `attach_device_template`, `activate_vsmart_policy`, `get_task_status` |
+| **Config groups & profiles** | `list_config_groups`, `get_config_group`, `get_device_config_group`, `get_config_group_device_variables`, `list_feature_profiles`, `get_feature_profile`, `get_parcel`, `get_parcel_schema`, `get_device_running_config` |
+| **Configuration** *(opt-in)* | `attach_device_template`, `activate_vsmart_policy`, `update_parcel`, `update_cli_addon_config`, `deploy_config_group`, `get_task_status` |
 
 Plus four workflow [prompts](#prompts) and three [resources](#resources).
 
@@ -253,6 +254,18 @@ attach_device_template         → asks for approval, returns a task_id
 get_task_status                → confirm it actually landed
 ```
 
+And for a config-group fabric, where edits and deploys are separate steps:
+
+```
+get_device_config_group          → which group owns the device
+get_feature_profile / get_parcel → find the parcel and its current values
+get_parcel_schema                → which parcel a setting lives in, and its shape
+update_parcel                    → asks for approval; changes intent only
+get_device_running_config        → snapshot before the push
+deploy_config_group              → asks for approval, returns a task_id
+get_task_status                  → confirm it landed, then re-diff the running config
+```
+
 ---
 
 ## Tool reference
@@ -312,6 +325,36 @@ device health tools.
 | `list_feature_templates(template_type)` | The building blocks. |
 | `list_policies(policy_scope)` | Centralized (vSmart) or localized policies, and which is active. |
 | `get_template_input_variables(template_id, device_ids)` | Read-only preview of the values an attachment would push. |
+
+### Config groups and feature profiles
+
+The UX-2.0 configuration model: a *config group* bundles *feature profiles*
+(system, transport, service, cli, policy-object), each profile holds *parcels*
+— the actual configuration payloads — and a device belongs to at most one
+group. On a fabric managed this way the template endpoints report nothing
+useful; these tools are the equivalent surface. vManage reports membership on
+the WAN-edge inventory as `"managed-by": "Config-Group <name>"`, which is also
+what `get_device` and `list_inventory` surface.
+
+| Tool | What it answers |
+|---|---|
+| `list_config_groups()` | Groups, their profiles, device counts and up-to-date state. |
+| `get_config_group(group)` | One group (by name or ID) with its member devices and which are awaiting a deploy. |
+| `get_device_config_group(device)` | Which group manages a device — and therefore whether templates must keep away. |
+| `get_config_group_device_variables(group, device_ids)` | The per-device values a deploy would resolve; the config-group twin of `get_template_input_variables`. |
+| `list_feature_profiles(profile_type)` | Profiles of one type, or all five. |
+| `get_feature_profile(profile_type, profile_id)` | The parcel tree, each node with a ready-to-use `parcelPath`. |
+| `get_parcel(profile_type, profile_id, parcel_path, parcel_id)` | One parcel's payload — the actual knobs. |
+| `get_parcel_schema(profile_type, parcel_path)` | Every field a parcel type can hold; consult before editing. |
+| `get_device_running_config(device)` | The device's current configuration, for pre/post-deploy diffs. |
+
+With writes enabled, the config-group counterparts to a template push are
+`update_parcel` (edit structured knobs read-modify-write), `update_cli_addon_config`
+(append/replace raw IOS-XE lines in a CLI add-on profile, returns a diff) and
+`deploy_config_group` (push the group to named member devices — the only step
+that touches production). Edits mark members `configGroupUpToDate: false`
+until deployed. `attach_device_template` refuses devices a config group
+manages, so the two configuration models cannot fight over a device.
 
 ---
 
@@ -683,7 +726,9 @@ environment.
 │   │   ├── alarm_tools.py        ← Alarms and events
 │   │   ├── statistics_tools.py   ← Tunnel and interface statistics
 │   │   ├── template_tools.py     ← Templates and policies (read-only)
-│   │   └── config_tools.py       ← Writes — imported only when enabled
+│   │   ├── config_group_tools.py ← Config groups, feature profiles, parcels (read-only)
+│   │   ├── config_tools.py       ← Template/policy writes — imported only when enabled
+│   │   └── config_group_write_tools.py ← Parcel/CLI/deploy writes — same gate
 │   ├── resources/sdwan_resources.py
 │   └── prompts/sdwan_prompts.py
 ├── tests/
@@ -693,6 +738,7 @@ environment.
 │   ├── test_formatting.py        ← Projection, envelopes, query building
 │   ├── test_tools.py             ← Read tools via the in-memory MCP client
 │   ├── test_config_tools.py      ← The write confirmation gate
+│   ├── test_config_group_tools.py← Config-group reads, writes and the template guardrail
 │   ├── test_server.py            ← Registration, the write gate, public routes
 │   └── test_auth.py              ← MCP client auth factory
 ├── deploy/                       ← Kubernetes + Cloud Run

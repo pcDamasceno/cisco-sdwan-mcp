@@ -160,6 +160,9 @@ INVENTORY_FIELDS = (
     "host-name", "system-ip", "site-id", "deviceType", "deviceModel",
     "validity", "vedgeCertificateState", "uuid", "chasisNumber",
     "configStatusMessage", "template", "version",
+    # How the device is managed. vManage reports config-group membership as
+    # "managed-by": "Config-Group <name>", not as a configGroupName field.
+    "managed-by", "configOperationMode", "device-lock",
 )
 
 CONTROL_CONNECTION_FIELDS = (
@@ -211,6 +214,17 @@ FEATURE_TEMPLATE_FIELDS = (
     "templateId", "templateName", "templateDescription", "templateType",
     "deviceType", "devicesAttached", "lastUpdatedBy", "lastUpdatedOn",
     "factoryDefault",
+)
+
+CONFIG_GROUP_MEMBER_FIELDS = (
+    "id", "host-name", "site-id", "site-name", "deviceModel", "deviceIP",
+    "device-lock", "configStatusMessage", "configGroupUpToDate", "isDeployable",
+    "tags", "addedByRule", "licenseStatus",
+)
+
+FEATURE_PROFILE_FIELDS = (
+    "profileId", "profileName", "profileType", "solution", "description",
+    "lastUpdatedBy", "lastUpdatedOn", "createdBy",
 )
 
 POLICY_FIELDS = (
