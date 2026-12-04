@@ -65,6 +65,10 @@ def _client_can_elicit(ctx: Context) -> bool:
 
 
 def _is_modern(ctx: Context) -> bool:
+    # A background task (fastmcp-tasks) has no live request to push an
+    # elicitation over; it must use the guard pattern too.
+    if getattr(ctx, "is_background_task", False):
+        return True
     return ctx._is_modern_protocol()  # FastMCP's own era check
 
 
