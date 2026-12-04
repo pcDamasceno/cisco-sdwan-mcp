@@ -15,10 +15,10 @@ from cisco_sdwan_mcp.sdwan.formatting import (
     INVENTORY_FIELDS,
     count_by,
     envelope,
-    match_device,
     project,
 )
-from cisco_sdwan_mcp.tools._helpers import DEVICE_PATH, sdwan_tool
+from cisco_sdwan_mcp.sdwan.errors import DeviceNotFound
+from cisco_sdwan_mcp.tools._helpers import DEVICE_PATH, resolve_device_record, sdwan_tool
 
 
 @sdwan_tool
@@ -75,14 +75,13 @@ async def get_device(device: str, detailed: bool = True) -> dict:
     client = await get_client()
     records = await client.get_data(DEVICE_PATH)
 
-    matches = [r for r in records if match_device(r, device)]
-    if not matches:
-        known = sorted(str(r.get("host-name")) for r in records if r.get("host-name"))
-        return {
-            "error": "DeviceNotFound",
-            "message": f"No device matches {device!r}.",
-            "known_devices": known[:25],
-        }
+    try:
+        matches = [await resolve_device_record(device, records)]
+    except DeviceNotFound as exc:
+        return {"error": "DeviceNotFound", "message": str(exc),
+                "known_devices": exc.known}
+    # A picked device may differ from what was typed; look it up by its IP.
+    device = str(matches[0].get("system-ip") or device)
 
     result = {"device": project(matches, DEVICE_FIELDS, detailed=detailed)[0]}
 

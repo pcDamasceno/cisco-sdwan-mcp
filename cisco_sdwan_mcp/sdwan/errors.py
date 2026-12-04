@@ -37,3 +37,11 @@ class APIError(SDWANError):
 
 class WritesDisabledError(SDWANError):
     """A configuration-changing tool was called while writes are disabled."""
+
+
+class DeviceNotFound(SDWANError):
+    """No device matches the identifier, and the user did not pick one."""
+
+    def __init__(self, message: str, known: list[str] | None = None) -> None:
+        self.known = known or []
+        super().__init__(message)

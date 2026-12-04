@@ -56,7 +56,7 @@ def _digest(prompt: str) -> str:
     return _STATE_PREFIX + hashlib.sha256(prompt.encode("utf-8")).hexdigest()
 
 
-def _client_can_elicit(ctx: Context) -> bool:
+def client_can_elicit(ctx: Context) -> bool:
     try:
         capabilities = ctx.session.client_capabilities
     except Exception:  # no session (e.g. a detached background worker)
@@ -64,7 +64,7 @@ def _client_can_elicit(ctx: Context) -> bool:
     return bool(capabilities and capabilities.elicitation)
 
 
-def _is_modern(ctx: Context) -> bool:
+def is_modern(ctx: Context) -> bool:
     # A background task (fastmcp-tasks) has no live request to push an
     # elicitation over; it must use the guard pattern too.
     if getattr(ctx, "is_background_task", False):
@@ -88,7 +88,7 @@ async def require_approval(ctx: Context, prompt: str, confirm: bool) -> Gate:
     ``InputRequiredResult`` the calling tool must return unchanged.
     ``confirm=True`` counts only when the client cannot prompt at all.
     """
-    if not _client_can_elicit(ctx):
+    if not client_can_elicit(ctx):
         if confirm:
             return True, "Approved via confirm=True (client cannot prompt interactively)."
         return False, NO_PROMPT_REASON
@@ -99,7 +99,7 @@ async def require_approval(ctx: Context, prompt: str, confirm: bool) -> Gate:
         response_description="Tick to apply. Leave unticked or decline to cancel.",
     )
 
-    if not _is_modern(ctx):
+    if not is_modern(ctx):
         result = await ctx.elicit(
             prompt,
             response_type=bool,
