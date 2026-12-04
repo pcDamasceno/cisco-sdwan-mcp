@@ -30,6 +30,7 @@ approve it.
 - [Write protection](#write-protection)
 - [Tool reference](#tool-reference)
 - [Prompts](#prompts)
+- [Skills](#skills)
 - [Resources](#resources)
 - [Connecting an MCP client](#connecting-an-mcp-client)
 - [Transports](#transports-http-vs-stdio)
@@ -191,6 +192,7 @@ Everything is environment-driven; `.env.example` is the annotated reference.
 | `MCP_PORT` | `8000` | Bind port (HTTP only) |
 | `MCP_AUTH` | `none` | How MCP *clients* authenticate to this server |
 | `LOG_LEVEL` | `INFO` | Python log level |
+| `SDWAN_SKILLS` | `true` | Serve the bundled [agent skills](#skills); `false` serves none |
 
 > `SDWAN_USERNAME`/`SDWAN_PASSWORD` authenticate **this server to vManage**.
 > `MCP_AUTH` governs how **clients authenticate to this server**. They are
@@ -280,6 +282,12 @@ get_task_status                  → confirm it landed, then re-diff the running
 
 Every tool takes `limit` (cap on records) and most take `detailed` (return all
 vManage fields instead of the summary set).
+
+Device-scoped tools accept a hostname, system IP or chassis number. When the
+identifier matches no device exactly, the tool asks the user to pick from the
+closest matches (MCP elicitation) and then finishes the same call. It never
+picks one on its own, even if only one is close. Clients that cannot prompt
+get a `DeviceNotFound` error listing the candidates instead.
 
 ### Inventory
 
@@ -377,6 +385,30 @@ control plane before data plane, evidence before conclusions.
 | `fabric_health_report(hours)` | A whole-fabric report: devices, alarms, path quality, recommendations |
 | `analyse_path_quality(hours, site)` | Tunnel performance, clustered by color / site / device to point at the cause |
 | `review_template_change(template_id)` | Pre-change review with an explicit go/no-go — recommends only, never attaches |
+
+---
+
+## Skills
+
+[Agent Skills](https://agentskills.io/specification) served over the MCP Skills
+extension (SEP-2640). A prompt is something the *user* picks from a menu. A
+skill is methodology the *model* loads on its own when the task calls for it:
+only the name and description sit in context until then.
+
+| Skill | Use it for | Supporting files |
+|---|---|---|
+| `sdwan-site-triage` | Site/device down, unreachable or slow: control plane → BFD → interfaces → history | Control-connection states and failure codes; causes of BFD down with control up |
+| `sdwan-change-workflow` | Any change: management mode, pre-checks, baseline, edit, staged deploy, verify, rollback | A checklist to fill in during the change |
+| `sdwan-tunnel-quality` | Loss/latency/jitter analysis clustered by color, site, device or provider | SLA starting points by traffic type |
+
+Every client can read the files as resources (`skill://sdwan-site-triage/SKILL.md`,
+…). Clients on MCP 2026-07-28 that opt into the extension also get
+`skills/list` / `skills/get`, with a digest per file for caching.
+
+To add one, create `cisco_sdwan_mcp/skills/<name>/SKILL.md` with `name` (equal
+to the folder name: lowercase, digits, hyphens) and `description` in the YAML
+frontmatter. The server refuses to start on an invalid skill, and
+`tests/test_skills.py` fails if a skill names a tool that does not exist.
 
 ---
 
@@ -730,6 +762,7 @@ environment.
 │   ├── tools/
 │   │   ├── _helpers.py           ← @sdwan_tool, device resolution
 │   │   ├── _approval.py          ← Write approval gate (both MCP protocol eras)
+│   │   ├── _device_picker.py     ← "Which device did you mean?" elicitation
 │   │   ├── inventory_tools.py    ← Devices and fabric summary
 │   │   ├── monitoring_tools.py   ← Control plane, BFD, OMP, interfaces, health
 │   │   ├── alarm_tools.py        ← Alarms and events
@@ -739,6 +772,8 @@ environment.
 │   │   ├── config_tools.py       ← Template/policy writes — imported only when enabled
 │   │   └── config_group_write_tools.py ← Parcel/CLI/deploy writes — same gate
 │   ├── resources/sdwan_resources.py
+│   ├── resources/sdwan_skills.py ← Registers the skills/ folder (SEP-2640)
+│   ├── skills/                   ← Agent skills: one folder per skill, SKILL.md + files
 │   └── prompts/sdwan_prompts.py
 ├── tests/
 │   ├── conftest.py               ← Fake vManage (httpx.MockTransport)
