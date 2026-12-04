@@ -56,7 +56,7 @@ async def test_all_read_tools_are_registered():
 async def test_resources_and_prompts_are_registered():
     async with Client(mcp) as client:
         resource_uris = {str(r.uri) for r in await client.list_resources()}
-        template_uris = {str(t.uriTemplate) for t in await client.list_resource_templates()}
+        template_uris = {str(t.uri_template) for t in await client.list_resource_templates()}
         prompt_names = {p.name for p in await client.list_prompts()}
 
     assert {"sdwan://config", "sdwan://devices"} <= resource_uris

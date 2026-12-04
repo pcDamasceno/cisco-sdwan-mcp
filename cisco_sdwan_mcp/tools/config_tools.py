@@ -10,7 +10,8 @@ template to a production WAN is the failure mode that matters here:
 2. **Confirmation gate.** Each write elicits an explicit approval from the
    user through the MCP client before it runs. Clients that do not implement
    elicitation must instead pass ``confirm=True``, which forces the decision
-   into the caller's hands rather than silently proceeding.
+   into the caller's hands rather than silently proceeding. The gate itself
+   lives in ``_approval.py`` and covers both MCP protocol eras.
 
 vManage applies these changes asynchronously and returns a task ID. Use
 ``get_task_status`` to follow one to completion — a returned ID means
@@ -21,38 +22,18 @@ from __future__ import annotations
 
 import logging
 
+import mcp.types as mcp_types
 from fastmcp import Context
-from fastmcp.server.elicitation import AcceptedElicitation, DeclinedElicitation
 
 from cisco_sdwan_mcp.sdwan.client import get_client
+from cisco_sdwan_mcp.tools._approval import require_approval
 from cisco_sdwan_mcp.tools._helpers import sdwan_tool
 
 logger = logging.getLogger(__name__)
 
 
-async def _confirmed(ctx: Context, prompt: str, confirm: bool) -> tuple[bool, str]:
-    """Get the user's approval for a write.
-
-    Prefers MCP elicitation, so the human sees exactly what is about to
-    happen. Falls back to the caller-supplied ``confirm`` flag only when the
-    client cannot elicit.
-    """
-    try:
-        result = await ctx.elicit(prompt, response_type=None)
-    except Exception as exc:  # client does not support elicitation
-        logger.info("Elicitation unavailable (%s) — falling back to confirm flag.", exc)
-        if confirm:
-            return True, "Approved via confirm=True (client cannot prompt interactively)."
-        return False, (
-            "This change needs approval, and this MCP client does not support "
-            "interactive prompts. Re-run with confirm=True to proceed."
-        )
-
-    if isinstance(result, AcceptedElicitation):
-        return True, "Approved by the user."
-    if isinstance(result, DeclinedElicitation):
-        return False, "Declined by the user — no change was made."
-    return False, "Cancelled by the user — no change was made."
+# Kept under its old name: config_group_write_tools imports it from here.
+_confirmed = require_approval
 
 
 async def _config_group_conflicts(device_variables: list[dict]) -> list[dict]:
@@ -138,12 +119,15 @@ async def attach_device_template(
         str(d.get("csv-host-name") or d.get("csv-deviceId") or "?")
         for d in device_variables
     ]
-    approved, reason = await _confirmed(
+    gate = await _confirmed(
         ctx,
         f"Attach device template {template_id} to {len(device_variables)} device(s): "
         f"{', '.join(hostnames)}. This pushes configuration to production devices. Proceed?",
         confirm,
     )
+    if isinstance(gate, mcp_types.InputRequiredResult):
+        return gate  # 2026-07-28: client asks the user, then re-calls
+    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "template_id": template_id}
 
@@ -207,7 +191,7 @@ async def activate_vsmart_policy(
         }
     currently_active = [p.get("policyName") for p in policies if p.get("isPolicyActivated")]
 
-    approved, reason = await _confirmed(
+    gate = await _confirmed(
         ctx,
         f"Activate centralized policy {target.get('policyName')!r} ({policy_id}) "
         f"across the fabric"
@@ -215,6 +199,9 @@ async def activate_vsmart_policy(
         + ". This changes traffic handling on every vSmart. Proceed?",
         confirm,
     )
+    if isinstance(gate, mcp_types.InputRequiredResult):
+        return gate  # 2026-07-28: client asks the user, then re-calls
+    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "policy_id": policy_id}
 

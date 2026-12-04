@@ -224,6 +224,14 @@ through MCP elicitation, naming the template or policy and the devices
 affected, before anything reaches vManage. Clients that do not implement
 elicitation cannot silently proceed — the call is refused unless the caller
 passes `confirm=true`, which puts the decision in a human's hands either way.
+`confirm=true` is ignored when the client *can* prompt.
+
+The prompt works on both MCP protocol eras. On **2026-07-28** connections the
+tool returns an `InputRequiredResult` (multi-round-trip requests, SEP-2322) and
+the client re-sends the call with the answer; on **2025-11-25** and earlier it
+uses classic `elicitation/create`. On the new era the approval is bound to a
+hash of the exact prompt: if vManage state changes between the prompt and the
+answer, the user is asked again. See `tools/_approval.py`.
 
 ```bash
 SDWAN_ENABLE_WRITES=true uv run python -m cisco_sdwan_mcp.server
@@ -721,6 +729,7 @@ environment.
 │   │   └── errors.py             ← Exception hierarchy
 │   ├── tools/
 │   │   ├── _helpers.py           ← @sdwan_tool, device resolution
+│   │   ├── _approval.py          ← Write approval gate (both MCP protocol eras)
 │   │   ├── inventory_tools.py    ← Devices and fabric summary
 │   │   ├── monitoring_tools.py   ← Control plane, BFD, OMP, interfaces, health
 │   │   ├── alarm_tools.py        ← Alarms and events

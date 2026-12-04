@@ -21,6 +21,7 @@ import json
 import logging
 from typing import Any
 
+import mcp.types as mcp_types
 from fastmcp import Context
 
 from cisco_sdwan_mcp.sdwan.client import get_client
@@ -151,13 +152,16 @@ async def update_parcel(
         f"{c['path']}: {json.dumps(c['before'])} -> {json.dumps(c['after'])}"
         for c in changes
     )
-    approved, reason = await _confirmed(
+    gate = await _confirmed(
         ctx,
         f"Update parcel {payload.get('name')!r} ({ptype}/{path}) in profile "
         f"{profile_id}: {summary}. Devices only pick this up on the next "
         "deploy_config_group. Proceed?",
         confirm,
     )
+    if isinstance(gate, mcp_types.InputRequiredResult):
+        return gate  # 2026-07-28: client asks the user, then re-calls
+    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "parcel_id": parcel_id}
 
@@ -274,13 +278,16 @@ async def update_cli_addon_config(
             "parcel_id": parcel_id,
         }
 
-    approved, reason = await _confirmed(
+    gate = await _confirmed(
         ctx,
         f"{mode.capitalize()} CLI add-on {profile.get('profileName')!r}:\n{diff}\n"
         "These lines merge verbatim into device config on the next "
         "deploy_config_group. Proceed?",
         confirm,
     )
+    if isinstance(gate, mcp_types.InputRequiredResult):
+        return gate  # 2026-07-28: client asks the user, then re-calls
+    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason,
                 "profile_id": pid, "parcel_id": parcel_id, "diff": diff}
@@ -371,13 +378,16 @@ async def deploy_config_group(
         }
 
     hostnames = [str(m.get("host-name")) for m in targets.values()]
-    approved, reason = await _confirmed(
+    gate = await _confirmed(
         ctx,
         f"Deploy config group {record.get('name')!r} to {len(targets)} "
         f"device(s): {', '.join(hostnames)}. This pushes configuration to "
         "production devices. Proceed?",
         confirm,
     )
+    if isinstance(gate, mcp_types.InputRequiredResult):
+        return gate  # 2026-07-28: client asks the user, then re-calls
+    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "group_id": group_id}
 
