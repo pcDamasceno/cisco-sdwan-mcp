@@ -72,6 +72,12 @@ def is_modern(ctx: Context) -> bool:
     return ctx._is_modern_protocol()  # FastMCP's own era check
 
 
+BACKGROUND_REASON = (
+    "Refused: configuration changes cannot be approved inside a background "
+    "task. Call the write tool directly; use wait_for_task to follow the job."
+)
+
+
 def _decide(accepted: bool, value: object) -> tuple[bool, str]:
     if accepted and value is True:
         return True, "Approved by the user."
@@ -88,6 +94,11 @@ async def require_approval(ctx: Context, prompt: str, confirm: bool) -> Gate:
     ``InputRequiredResult`` the calling tool must return unchanged.
     ``confirm=True`` counts only when the client cannot prompt at all.
     """
+    if getattr(ctx, "is_background_task", False):
+        # A task worker has no session, so it cannot tell whether the client
+        # can prompt — and must not let confirm=True stand in for a human.
+        return False, BACKGROUND_REASON
+
     if not client_can_elicit(ctx):
         if confirm:
             return True, "Approved via confirm=True (client cannot prompt interactively)."

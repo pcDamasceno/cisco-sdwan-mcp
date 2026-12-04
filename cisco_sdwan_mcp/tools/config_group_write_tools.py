@@ -38,9 +38,9 @@ from cisco_sdwan_mcp.sdwan.formatting import match_device
 logger = logging.getLogger(__name__)
 
 DEPLOY_NOTE = (
-    "vManage accepted the request. Poll get_task_status(task_id) until it "
-    "reports done, then diff get_device_running_config against the pre-change "
-    "output."
+    "vManage accepted the request. Call wait_for_task(task_id) to follow it "
+    "to completion, then diff get_device_running_config against the "
+    "pre-change output."
 )
 EDIT_NOTE = (
     "The profile is updated in vManage only — affected devices now show "

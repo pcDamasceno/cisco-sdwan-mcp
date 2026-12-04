@@ -60,8 +60,10 @@ Nothing reached a device yet.
 
 ## 5. Verify
 
-1. `get_task_status(task_id)` until it reports done. Report per-device
-   success/failure, not just the overall status.
+1. `wait_for_task(task_id)`: one call that follows the vManage job to the
+   end. Report its `succeeded` and `failed` lists, not just the overall
+   status. If it returns `timed_out: true`, call it again; do not start a
+   second deploy.
 2. `check_device_health(device)` on every target: control connections and BFD
    must be as good as before.
 3. `get_device_running_config(device)` and diff it against the baseline.

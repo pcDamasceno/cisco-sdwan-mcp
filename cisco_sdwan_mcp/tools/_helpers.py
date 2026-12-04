@@ -19,6 +19,7 @@ import functools
 import logging
 from typing import Any, Awaitable, Callable
 
+from cisco_sdwan_mcp import background
 from cisco_sdwan_mcp.mcp import mcp
 from cisco_sdwan_mcp.sdwan.client import get_client
 from cisco_sdwan_mcp.sdwan.errors import SDWANError
@@ -30,22 +31,35 @@ logger = logging.getLogger(__name__)
 DEVICE_PATH = "/dataservice/device"
 
 
-def sdwan_tool(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
-    """Register ``fn`` as an MCP tool with SD-WAN error handling."""
+def sdwan_tool(fn: Callable[..., Awaitable[Any]] | None = None, *, task: bool = False):
+    """Register ``fn`` as an MCP tool with SD-WAN error handling.
 
-    @functools.wraps(fn)
-    async def wrapper(*args: Any, **kwargs: Any) -> Any:
-        try:
-            return await fn(*args, **kwargs)
-        except NeedsInput as ask:
-            # MCP 2026-07-28: asking the user is this leg's result; the client
-            # re-sends the call with the answer (see _device_picker.py).
-            return ask.result
-        except SDWANError as exc:
-            logger.warning("%s failed: %s", fn.__name__, exc)
-            return {"error": type(exc).__name__, "message": str(exc)}
+    ``@sdwan_tool`` for an ordinary tool; ``@sdwan_tool(task=True)`` for one
+    that may run as a background task when tasks are enabled
+    (``background.py``). Task-capable tools must not need approval: a task
+    worker cannot prompt.
+    """
 
-    return mcp.tool(wrapper)
+    def register(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+        @functools.wraps(fn)
+        async def wrapper(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return await fn(*args, **kwargs)
+            except NeedsInput as ask:
+                # MCP 2026-07-28: asking the user is this leg's result; the
+                # client re-sends the call with the answer (_device_picker.py).
+                return ask.result
+            except SDWANError as exc:
+                logger.warning("%s failed: %s", fn.__name__, exc)
+                return {"error": type(exc).__name__, "message": str(exc)}
+
+        if task:
+            config = background.task_config()
+            if config is not None:
+                return mcp.tool(wrapper, task=config)
+        return mcp.tool(wrapper)
+
+    return register(fn) if fn is not None else register
 
 
 async def resolve_device_record(device: str,

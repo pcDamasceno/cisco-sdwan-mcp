@@ -46,6 +46,11 @@ Issues = "https://github.com/pcDamasceno/cisco-sdwan-mcp/issues"
 cisco-sdwan-mcp = "cisco_sdwan_mcp.server:main"
 
 [project.optional-dependencies]
+# Background tasks (MCP Tasks extension, SEP-2663): deploy/attach/activate
+# follow the vManage job to completion. Needs Redis for more than one replica.
+tasks = [
+    "fastmcp-tasks==4.2.6",
+]
 dev = [
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",

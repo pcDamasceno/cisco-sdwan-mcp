@@ -9,6 +9,10 @@ calls when triaging, and expect these to be slower than the inventory tools.
 
 from __future__ import annotations
 
+import asyncio
+
+from fastmcp import Context
+
 from cisco_sdwan_mcp.sdwan.client import get_client
 from cisco_sdwan_mcp.sdwan.errors import SDWANError
 from cisco_sdwan_mcp.sdwan.formatting import (
@@ -189,18 +193,8 @@ async def get_system_status(device: str, detailed: bool = False) -> dict:
     }
 
 
-@sdwan_tool
-async def check_device_health(device: str) -> dict:
-    """Triage one device in a single call: system health, control plane, data plane.
-
-    Aggregates system status, control connections and BFD sessions, then
-    reports what is wrong rather than making the caller compare three result
-    sets. Use this as the entry point for "why is site X down".
-
-    Args:
-        device: Hostname, system IP or chassis number.
-    """
-    system_ip = await resolve_device_id(device)
+async def _assess_health(system_ip: str, label: str) -> dict:
+    """Poll one device's system status, control connections and BFD; list problems."""
     client = await get_client()
 
     async def safe(path: str) -> list[dict]:
@@ -237,11 +231,103 @@ async def check_device_health(device: str) -> dict:
         problems.append("No BFD sessions reported — no data-plane tunnels are established.")
 
     return {
-        "device": device,
+        "device": label,
         "system_ip": system_ip,
         "healthy": not problems,
         "problems": problems,
         "system_status": project(status, SYSTEM_STATUS_FIELDS)[0] if status else None,
         "control_connections": {"total": len(control), "by_state": control_states},
         "bfd_sessions": {"total": len(bfd), "by_state": bfd_states},
+    }
+
+
+@sdwan_tool
+async def check_device_health(device: str) -> dict:
+    """Triage one device in a single call: system health, control plane, data plane.
+
+    Aggregates system status, control connections and BFD sessions, then
+    reports what is wrong rather than making the caller compare three result
+    sets. Use this as the entry point for "why is site X down".
+
+    Args:
+        device: Hostname, system IP or chassis number.
+    """
+    system_ip = await resolve_device_id(device)
+    return await _assess_health(system_ip, device)
+
+
+MAX_SWEEP_DEVICES = 500
+
+
+@sdwan_tool(task=True)
+async def sweep_fabric_health(ctx: Context, device_type: str = "vedge",
+                              site_id: str = "", concurrency: int = 5,
+                              max_devices: int = 200) -> dict:
+    """Run check_device_health on every matching device and list the unhealthy ones.
+
+    The whole-fabric version of ``check_device_health``: one call answers
+    "which edges have control, BFD or reachability problems right now".
+    Each device costs three real-time polls, so a large fabric takes minutes;
+    on clients that support MCP background tasks this runs as a task with
+    progress per device.
+
+    Devices vManage already marks unreachable are reported without polling.
+
+    Args:
+        device_type: "vedge" (default, edge routers), "vsmart", "vbond",
+            "vmanage", or empty for all. Controllers have no BFD sessions, so
+            sweep them separately.
+        site_id: Restrict to one site.
+        concurrency: Devices polled at once (1–10). Keep it low on busy vManages.
+        max_devices: Stop after this many devices (cap 500).
+    """
+    client = await get_client()
+    records = await client.get_data("/dataservice/device")
+    wanted = [
+        r for r in records
+        if (not device_type or str(r.get("device-type", "")).lower() == device_type.lower())
+        and (not site_id or str(r.get("site-id", "")) == str(site_id))
+        and (r.get("system-ip") or r.get("deviceId"))
+    ]
+    limit = min(max(max_devices, 1), MAX_SWEEP_DEVICES)
+    skipped = max(len(wanted) - limit, 0)
+    wanted = wanted[:limit]
+    total = len(wanted)
+
+    semaphore = asyncio.Semaphore(min(max(concurrency, 1), 10))
+    results: list[dict] = []
+
+    async def one(record: dict) -> None:
+        system_ip = str(record.get("system-ip") or record.get("deviceId"))
+        name = str(record.get("host-name") or system_ip)
+        if str(record.get("reachability", "")).lower() == "unreachable":
+            result = {"device": name, "system_ip": system_ip, "healthy": False,
+                      "problems": ["vManage reports the device unreachable — not polled."]}
+        else:
+            async with semaphore:
+                result = await _assess_health(system_ip, name)
+        result["site-id"] = record.get("site-id")
+        results.append(result)
+        await ctx.report_progress(
+            len(results), total,
+            f"{len(results)}/{total} checked — {name}: "
+            + ("ok" if result["healthy"] else "PROBLEM"),
+        )
+
+    await asyncio.gather(*(one(r) for r in wanted))
+
+    unhealthy = sorted((r for r in results if not r["healthy"]),
+                       key=lambda r: (-len(r["problems"]), r["device"]))
+    return {
+        "checked": total,
+        "healthy_count": total - len(unhealthy),
+        "unhealthy_count": len(unhealthy),
+        "unhealthy": [
+            {k: r.get(k) for k in ("device", "system_ip", "site-id", "problems")}
+            for r in unhealthy
+        ],
+        "not_checked": skipped,
+        "note": (f"{skipped} device(s) beyond max_devices were not checked. "
+                 if skipped else "")
+                + "Run check_device_health on an unhealthy device for detail.",
     }

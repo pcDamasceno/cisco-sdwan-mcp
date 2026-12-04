@@ -21,6 +21,7 @@ import logging
 import os
 import sys
 
+from cisco_sdwan_mcp import background
 from cisco_sdwan_mcp.env import loaded_env_file
 from cisco_sdwan_mcp.mcp import mcp
 from cisco_sdwan_mcp.sdwan.config import load_settings, writes_enabled
@@ -70,6 +71,17 @@ def _log_startup() -> None:
 
     logger.info(
         "Write tools: %s", "ENABLED" if writes_enabled() else "disabled (read-only)"
+    )
+    if background.tasks_enabled() and background._redacted_backend().startswith("memory://"):
+        logger.warning(
+            "Background tasks use the in-memory store: fine for one process, "
+            "but with several replicas a task started on one is not found on "
+            "another. Set FASTMCP_DOCKET_URL=redis://... for multi-replica."
+        )
+    logger.info(
+        "Background tasks: %s",
+        f"on (backend {background._redacted_backend()})"
+        if background.tasks_enabled() else "off",
     )
 
 
