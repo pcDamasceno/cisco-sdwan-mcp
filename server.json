@@ -3,7 +3,7 @@
   "name": "io.github.pcDamasceno/cisco-sdwan-mcp",
   "title": "Cisco SD-WAN MCP Server",
   "description": "MCP server for Cisco Catalyst SD-WAN (vManage): fabric inventory, device health, alarms, policies.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "repository": {
     "url": "https://github.com/pcDamasceno/cisco-sdwan-mcp",
     "source": "github"
@@ -13,7 +13,7 @@
     {
       "registryType": "pypi",
       "identifier": "cisco-sdwan-mcp",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
