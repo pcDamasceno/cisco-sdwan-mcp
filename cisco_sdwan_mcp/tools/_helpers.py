@@ -24,7 +24,8 @@ from cisco_sdwan_mcp.mcp import mcp
 from cisco_sdwan_mcp.sdwan.client import get_client
 from cisco_sdwan_mcp.sdwan.errors import SDWANError
 from cisco_sdwan_mcp.sdwan.formatting import match_device
-from cisco_sdwan_mcp.tools._device_picker import NeedsInput, pick_device
+from cisco_sdwan_mcp.tools._approval import NeedsInput
+from cisco_sdwan_mcp.tools._device_picker import pick_device
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ def sdwan_tool(fn: Callable[..., Awaitable[Any]] | None = None, *, task: bool = 
                 return await fn(*args, **kwargs)
             except NeedsInput as ask:
                 # MCP 2026-07-28: asking the user is this leg's result; the
-                # client re-sends the call with the answer (_device_picker.py).
+                # client re-sends the call with the answer (_approval.py, _device_picker.py).
                 return ask.result
             except SDWANError as exc:
                 logger.warning("%s failed: %s", fn.__name__, exc)

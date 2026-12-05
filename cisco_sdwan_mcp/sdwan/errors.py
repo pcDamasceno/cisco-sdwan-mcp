@@ -35,10 +35,6 @@ class APIError(SDWANError):
         super().__init__(message)
 
 
-class WritesDisabledError(SDWANError):
-    """A configuration-changing tool was called while writes are disabled."""
-
-
 class DeviceNotFound(SDWANError):
     """No device matches the identifier, and the user did not pick one."""
 

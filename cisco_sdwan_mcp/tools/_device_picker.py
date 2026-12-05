@@ -39,7 +39,7 @@ from fastmcp.server.elicitation import (
 )
 
 from cisco_sdwan_mcp.sdwan.errors import DeviceNotFound
-from cisco_sdwan_mcp.tools._approval import client_can_elicit, is_modern
+from cisco_sdwan_mcp.tools._approval import NeedsInput, client_can_elicit, is_modern
 
 logger = logging.getLogger(__name__)
 
@@ -47,14 +47,6 @@ PICK_KEY = "sdwan_pick_device"
 _STATE_PREFIX = "pick-device:"
 MAX_CANDIDATES = 10
 _MIN_SIMILARITY = 0.6
-
-
-class NeedsInput(Exception):
-    """Unwinds a tool so ``@sdwan_tool`` can return an ``InputRequiredResult``."""
-
-    def __init__(self, result: mcp_types.InputRequiredResult) -> None:
-        self.result = result
-        super().__init__("client input required")
 
 
 def _system_ip(record: dict) -> str:

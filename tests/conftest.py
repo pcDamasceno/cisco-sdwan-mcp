@@ -29,7 +29,6 @@ def settings(**overrides: Any) -> VManageSettings:
         "password": "secret",
         "verify": True,
         "timeout": 5.0,
-        "enable_writes": False,
         "page_size": 100,
     }
     base.update(overrides)
@@ -127,9 +126,8 @@ def vmanage_factory() -> Callable[..., tuple[FakeVManage, VManageClient]]:
     created: list[VManageClient] = []
 
     def factory(routes: dict[str, Any] | None = None, **kwargs: Any):
-        client_kwargs = {k: kwargs.pop(k) for k in ("enable_writes",) if k in kwargs}
         fake = FakeVManage(routes, **kwargs)
-        client = make_client(fake, **client_kwargs)
+        client = make_client(fake)
         created.append(client)
         set_client(client)
         return fake, client

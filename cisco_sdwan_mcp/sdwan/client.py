@@ -161,13 +161,6 @@ class VManageClient:
         await self._client.aclose()
         self._authenticated = False
 
-    async def __aenter__(self) -> "VManageClient":
-        await self._ensure_session()
-        return self
-
-    async def __aexit__(self, *_exc: object) -> None:
-        await self.close()
-
     # -- requests -----------------------------------------------------------
     async def request(
         self,
@@ -305,14 +298,6 @@ async def get_client() -> VManageClient:
                 _client = VManageClient()
     await _client._ensure_session()
     return _client
-
-
-async def reset_client() -> None:
-    """Dispose of the shared client (used by tests and on shutdown)."""
-    global _client
-    if _client is not None:
-        await _client.close()
-        _client = None
 
 
 def set_client(client: VManageClient | None) -> None:

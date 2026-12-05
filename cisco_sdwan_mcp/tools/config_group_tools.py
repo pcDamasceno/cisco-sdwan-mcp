@@ -123,6 +123,20 @@ def parcel_tree(parcels: list | None, parent_path: str = "",
     return tree
 
 
+def find_member(members: list[dict], identifier: str) -> dict | None:
+    """The group member matching a UUID, hostname or device IP, or ``None``.
+
+    Associate records carry the UUID as "id", a field match_device does not
+    know about.
+    """
+    wanted = identifier.strip().lower()
+    return next(
+        (m for m in members
+         if str(m.get("id", "")).lower() == wanted or match_device(m, identifier)),
+        None,
+    )
+
+
 async def find_vedge_record(client: Any, device: str) -> dict | None:
     """Match a WAN-edge inventory record by hostname, UUID, IP or system IP."""
     records = await client.get_data(VEDGE_INVENTORY_PATH)
@@ -234,26 +248,20 @@ async def get_device_config_group(device: str) -> dict:
         return result
 
     group = await resolve_config_group(client, group_name)
-    membership = None
     associated = await client.get(
         f"{CONFIG_GROUP_PATH}/{group.get('id')}/device/associate"
     )
-    uuid = str(result["uuid"]).lower()
-    for member in (associated or {}).get("devices", []):
-        # Associate records carry the UUID as "id", a field match_device
-        # does not know about.
-        if isinstance(member, dict) and (
-            str(member.get("id", "")).lower() == uuid
-            or match_device(member, str(result["uuid"]))
-        ):
-            membership = {
-                key: member.get(key)
-                for key in ("configGroupUpToDate", "configStatusMessage",
-                            "isDeployable", "device-lock", "tags")
-                if member.get(key) is not None
-            }
+    member = find_member(
+        [m for m in (associated or {}).get("devices", []) if isinstance(m, dict)],
+        str(result["uuid"]),
+    )
     result["config_group"] = group_summary(group)
-    result["membership"] = membership
+    result["membership"] = None if member is None else {
+        key: member.get(key)
+        for key in ("configGroupUpToDate", "configStatusMessage",
+                    "isDeployable", "device-lock", "tags")
+        if member.get(key) is not None
+    }
     return result
 
 
@@ -284,33 +292,23 @@ async def get_config_group_device_variables(
         associated = await client.get(
             f"{CONFIG_GROUP_PATH}/{group_id}/device/associate"
         )
-        members = {
-            str(m.get("id")): m
-            for m in (associated or {}).get("devices", [])
-            if isinstance(m, dict)
-        }
+        members = [m for m in (associated or {}).get("devices", [])
+                   if isinstance(m, dict)]
         wanted_uuids = set()
         unmatched = []
         for identifier in device_ids:
-            uuid = next(
-                (mid for mid, m in members.items()
-                 if str(mid).lower() == identifier.strip().lower()
-                 or match_device(m, identifier)),
-                None,
-            )
-            if uuid is None:
+            member = find_member(members, identifier)
+            if member is None:
                 unmatched.append(identifier)
             else:
-                wanted_uuids.add(uuid)
+                wanted_uuids.add(str(member.get("id")))
         if unmatched:
             return {
                 "error": "DeviceNotInGroup",
                 "message": f"Not associated with {record.get('name')!r}: "
                            f"{', '.join(unmatched)}.",
-                "members": [
-                    {"id": mid, "host-name": m.get("host-name")}
-                    for mid, m in members.items()
-                ],
+                "members": [{"id": m.get("id"), "host-name": m.get("host-name")}
+                            for m in members],
             }
         devices = [d for d in devices
                    if str(d.get("device-id")) in wanted_uuids]

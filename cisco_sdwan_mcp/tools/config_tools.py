@@ -23,7 +23,6 @@ from __future__ import annotations
 import asyncio
 import logging
 
-import mcp.types as mcp_types
 from fastmcp import Context
 
 from cisco_sdwan_mcp.sdwan.client import get_client
@@ -31,10 +30,6 @@ from cisco_sdwan_mcp.tools._approval import require_approval
 from cisco_sdwan_mcp.tools._helpers import sdwan_tool
 
 logger = logging.getLogger(__name__)
-
-
-# Kept under its old name: config_group_write_tools imports it from here.
-_confirmed = require_approval
 
 
 async def _config_group_conflicts(device_variables: list[dict]) -> list[dict]:
@@ -120,15 +115,12 @@ async def attach_device_template(
         str(d.get("csv-host-name") or d.get("csv-deviceId") or "?")
         for d in device_variables
     ]
-    gate = await _confirmed(
+    approved, reason = await require_approval(
         ctx,
         f"Attach device template {template_id} to {len(device_variables)} device(s): "
         f"{', '.join(hostnames)}. This pushes configuration to production devices. Proceed?",
         confirm,
     )
-    if isinstance(gate, mcp_types.InputRequiredResult):
-        return gate  # 2026-07-28: client asks the user, then re-calls
-    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "template_id": template_id}
 
@@ -196,7 +188,7 @@ async def activate_vsmart_policy(
         return _policy_not_found(policy_id, policies)
     currently_active = [p.get("policyName") for p in policies if p.get("isPolicyActivated")]
 
-    gate = await _confirmed(
+    approved, reason = await require_approval(
         ctx,
         f"Activate centralized policy {target.get('policyName')!r} ({policy_id}) "
         f"across the fabric"
@@ -204,9 +196,6 @@ async def activate_vsmart_policy(
         + ". This changes traffic handling on every vSmart. Proceed?",
         confirm,
     )
-    if isinstance(gate, mcp_types.InputRequiredResult):
-        return gate  # 2026-07-28: client asks the user, then re-calls
-    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "policy_id": policy_id}
 
@@ -262,16 +251,13 @@ async def deactivate_vsmart_policy(
                                 if p.get("isPolicyActivated")],
         }
 
-    gate = await _confirmed(
+    approved, reason = await require_approval(
         ctx,
         f"Deactivate centralized policy {target.get('policyName')!r} ({policy_id}) "
         "across the fabric. No centralized policy will be active afterwards: its "
         "control, data and app-route rules stop applying on every vSmart. Proceed?",
         confirm,
     )
-    if isinstance(gate, mcp_types.InputRequiredResult):
-        return gate  # 2026-07-28: client asks the user, then re-calls
-    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "policy_id": policy_id}
 

@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from typing import Union
 
 import mcp.types as mcp_types
 from fastmcp import Context
@@ -43,8 +42,14 @@ logger = logging.getLogger(__name__)
 APPROVAL_KEY = "sdwan_write_approval"
 _STATE_PREFIX = "approval-sha256:"
 
-#: What a write tool gets back: either a decision, or an ask it must return.
-Gate = Union[tuple[bool, str], mcp_types.InputRequiredResult]
+
+class NeedsInput(Exception):
+    """Unwinds a tool so ``@sdwan_tool`` can return an ``InputRequiredResult``."""
+
+    def __init__(self, result: mcp_types.InputRequiredResult) -> None:
+        self.result = result
+        super().__init__("client input required")
+
 
 NO_PROMPT_REASON = (
     "This change needs approval, and this MCP client does not support "
@@ -87,11 +92,12 @@ def _decide(accepted: bool, value: object) -> tuple[bool, str]:
     return False, "Declined by the user — no change was made."
 
 
-async def require_approval(ctx: Context, prompt: str, confirm: bool) -> Gate:
+async def require_approval(ctx: Context, prompt: str, confirm: bool) -> tuple[bool, str]:
     """Ask the user to approve ``prompt``; see the module docstring.
 
-    Returns ``(approved, reason)`` when a decision exists, or an
-    ``InputRequiredResult`` the calling tool must return unchanged.
+    Returns ``(approved, reason)``. On 2026-07-28, when the user has not
+    answered yet, raises :class:`NeedsInput`, which ``@sdwan_tool`` turns
+    into the ``InputRequiredResult``.
     ``confirm=True`` counts only when the client cannot prompt at all.
     """
     if getattr(ctx, "is_background_task", False):
@@ -149,7 +155,7 @@ async def require_approval(ctx: Context, prompt: str, confirm: bool) -> Gate:
             "The proposed change has CHANGED since you last reviewed it.\n\n" + prompt
         )
 
-    return mcp_types.InputRequiredResult(
+    raise NeedsInput(mcp_types.InputRequiredResult(
         input_requests={
             APPROVAL_KEY: mcp_types.ElicitRequest(
                 params=mcp_types.ElicitRequestFormParams(
@@ -159,4 +165,4 @@ async def require_approval(ctx: Context, prompt: str, confirm: bool) -> Gate:
             )
         },
         request_state=expected,
-    )
+    ))

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import logging
 
-import mcp.types as mcp_types
 from fastmcp import Context
 
 from cisco_sdwan_mcp.sdwan.client import get_client
@@ -68,15 +67,12 @@ async def reboot_device(device: str, ctx: Context, confirm: bool = False) -> dic
                        "would not get to it.",
         }
 
-    gate = await require_approval(
+    approved, reason = await require_approval(
         ctx,
         f"Reboot {name} ({system_ip}, site {record.get('site-id')})? The router "
         "is down for several minutes and every tunnel through it drops. Proceed?",
         confirm,
     )
-    if isinstance(gate, mcp_types.InputRequiredResult):
-        return gate  # 2026-07-28: client asks the user, then re-calls
-    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "device": name}
 
@@ -138,7 +134,7 @@ async def reset_interface(device: str, interface: str, ctx: Context,
         }
     ifname, vpn = str(row["ifname"]), str(row.get("vpn-id"))
 
-    gate = await require_approval(
+    approved, reason = await require_approval(
         ctx,
         f"Reset interface {ifname} (VPN {vpn}) on {name}? Traffic on it drops "
         "for a few seconds."
@@ -147,9 +143,6 @@ async def reset_interface(device: str, interface: str, ctx: Context,
         + " Proceed?",
         confirm,
     )
-    if isinstance(gate, mcp_types.InputRequiredResult):
-        return gate  # 2026-07-28: client asks the user, then re-calls
-    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "device": name,
                 "interface": ifname}
