@@ -21,6 +21,6 @@ Copy this into the conversation and tick each line as you go.
 - [ ] Deployed to the rest
 
 ## After
-- [ ] `wait_for_task` done, every device in `succeeded`, `failed` empty
+- [ ] `wait_for_task` done, every device in `succeeded`, `failed` and `not_applied` empty
 - [ ] `check_device_health` on every target matches or beats the baseline
 - [ ] Running-config diff contains only the intended change

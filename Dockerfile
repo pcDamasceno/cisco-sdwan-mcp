@@ -37,14 +37,20 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 # README.md too: pyproject declares it as the long description, so the build
 # backend needs it present to resolve metadata.
-COPY pyproject.toml README.md ./
-# Optional extras, e.g. --build-arg EXTRAS=tasks for background tasks.
+COPY pyproject.toml uv.lock README.md ./
+# Optional extra, e.g. --build-arg EXTRAS=tasks for background tasks.
 # Tasks with more than one replica need FASTMCP_DOCKET_URL=redis://... so
 # every replica shares the task store (see cisco_sdwan_mcp/background.py).
+# shortcut: one extra name only; loop over a comma list if a second runtime extra appears.
 ARG EXTRAS=""
-# Minimal cisco_sdwan_mcp/ lets pip resolve PEP 517 project metadata
+# Install from uv.lock instead of resolving afresh, so the image ships the
+# versions CI tested (a plain `pip install .` let indirect dependencies drift).
+# uv goes into the system Python, so it stays out of /opt/venv and the runtime image.
+# Minimal cisco_sdwan_mcp/ lets the build backend resolve project metadata.
 RUN mkdir -p cisco_sdwan_mcp && \
-    pip install --no-cache-dir ".${EXTRAS:+[$EXTRAS]}"
+    /usr/local/bin/pip install --no-cache-dir uv==0.9.15 && \
+    UV_PROJECT_ENVIRONMENT=/opt/venv /usr/local/bin/uv sync --frozen --no-cache --no-editable \
+        ${EXTRAS:+--extra "$EXTRAS"}
 
 # ============================================================
 # Stage 2 – Runtime image

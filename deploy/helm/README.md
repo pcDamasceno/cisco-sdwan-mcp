@@ -35,6 +35,24 @@ For development only, `sdwan.password` makes the chart render its own Secret
 from a values entry. The password then lives in the release's stored values in
 plain text.
 
+### Background tasks
+
+The published image is built without the `tasks` extra, so background tasks
+are off and nothing more is needed. To turn them on, two things are required:
+
+1. An image built with `--build-arg EXTRAS=tasks`, set through
+   `image.repository` and `image.tag`.
+2. One Redis or Valkey shared by every replica. The chart does not deploy it.
+   Put its URL in the same Secret, since it usually carries a password:
+
+   ```bash
+   --from-literal=FASTMCP_DOCKET_URL='redis://:password@redis.example.svc:6379/0'
+   ```
+
+Without the URL the task store is in memory per pod: with the default 2
+replicas, a task started on one pod is not found on the other. The server
+logs a warning at startup in that case.
+
 ---
 
 ## Standalone install

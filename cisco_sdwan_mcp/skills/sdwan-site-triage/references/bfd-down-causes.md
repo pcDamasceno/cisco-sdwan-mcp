@@ -22,7 +22,7 @@ has been down. Then group:
 ## Colors in one paragraph
 
 **Private colors** (`mpls`, `metro-ethernet`, `private1`…`private6`) and **public
-colors** (`biz-internet`, `public-internet`, `lte`, `3g`, `blue`, `green`, `gold`,
+colors** (`default`, `biz-internet`, `public-internet`, `lte`, `3g`, `blue`, `green`, `gold`,
 `silver`, `bronze`, `red`, `custom1`…`custom3`) differ in which address is used to
 build the tunnel: between two private colors the *private* (pre-NAT) address
 is used, otherwise the *public* (post-NAT) one. A tunnel between a private

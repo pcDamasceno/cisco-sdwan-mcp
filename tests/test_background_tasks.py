@@ -116,6 +116,23 @@ async def test_wait_for_task_runs_as_a_task_with_progress(job):
     assert result["polls"] == 3
 
 
+async def test_wait_for_task_only_calls_success_a_success(vmanage_factory):
+    # 60 devices: an offline one whose push vManage queued, and a failure
+    # beyond the 50 rows the tool returns.
+    rows = [(f"EDGE{i}", "Success") for i in range(60)]
+    rows[3] = ("EDGE3", "Done - Scheduled")
+    rows[55] = ("EDGE55", "Failure")
+    vmanage_factory({**READ_ROUTES, STATUS_PATH: _status("done", *rows)})
+
+    async with Client(mcp, mode="legacy") as client:
+        result = data(await client.call_tool("wait_for_task", {"task_id": "task-xyz"}))
+
+    assert result["failed"] == ["EDGE55"]
+    assert result["not_applied"] == {"EDGE3": "Done - Scheduled"}
+    assert "EDGE3" not in result["succeeded"] and len(result["succeeded"]) == 58
+    assert len(result["devices"]) == 50
+
+
 async def test_wait_for_task_gives_the_same_answer_synchronously(job):
     async with Client(mcp, mode="legacy") as client:  # no tasks on 2025-11-25
         result = data(await client.call_tool("wait_for_task", {"task_id": "task-xyz"}))

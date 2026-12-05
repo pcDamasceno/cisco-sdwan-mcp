@@ -61,8 +61,10 @@ Nothing reached a device yet.
 ## 5. Verify
 
 1. `wait_for_task(task_id)`: one call that follows the vManage job to the
-   end. Report its `succeeded` and `failed` lists, not just the overall
-   status. If it returns `timed_out: true`, call it again; do not start a
+   end. Report its `succeeded`, `failed` and `not_applied` lists, not just
+   the overall status. A device in `not_applied` does not have the change
+   yet (for example `Done - Scheduled`: it was offline and vManage queued
+   the push). If it returns `timed_out: true`, call it again; do not start a
    second deploy.
 2. `check_device_health(device)` on every target: control connections and BFD
    must be as good as before.

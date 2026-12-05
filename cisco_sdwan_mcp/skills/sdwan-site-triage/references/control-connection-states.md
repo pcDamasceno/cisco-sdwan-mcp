@@ -1,8 +1,9 @@
 # Control connections: states and common failure codes
 
 Control connections run over **DTLS** (UDP, base port 12346 by default) or
-**TLS** (TCP), from each transport color of a WAN edge to the vBond, vSmart and
-vManage controllers. Authentication is by certificate in both directions.
+**TLS** (TCP), from a WAN edge to the vBond, vSmart and vManage controllers:
+to the vSmarts on every transport color, to vManage on one color only.
+Authentication is by certificate in both directions.
 
 ## States
 
@@ -27,10 +28,10 @@ ask the user to read it from one of those places.
 | `DHSTMO` | DTLS handshake timeout | Loss or MTU on the path |
 | `CRTVERFL` | Certificate verification failed | Root CA chain on device and controller; **clock/NTP**: a skewed clock makes valid certificates look invalid |
 | `CERTEXPRD` | Certificate expired | Renew the certificate |
-| `CRTREJSER` | Challenge response rejected by the peer | Certificate/serial mismatch between device and controller records |
+| `CRTREJSER` | Challenge response rejected by the peer | The peer does not have this device's serial as authorized. Usually paired with `BIDNTVRFD` on the other side |
 | `CTORGNMMIS` | Certificate organization name mismatch | `organization-name` must match exactly (case and spaces) on every node |
-| `BIDNTPR` | Board ID not pre-authorized | Device serial missing from the WAN edge list; sync the list to the controllers |
-| `BIDNTVRFD` | Board ID not verified | Device is not in a valid state in the WAN edge list (invalid/staging) |
+| `BIDNTPR` | Board ID not initialized | The device's own identity: board-ID certificate on hardware, chassis number and token activation on a virtual edge |
+| `BIDNTVRFD` | Peer board ID certificate not verified | Device serial missing from the WAN edge list or not valid in it (invalid/staging); send the list to the controllers |
 | `SERNTPRES` | Serial number not present | Controller serial not in the authorized list |
 | `VB_TMO`, `VM_TMO`, `VS_TMO` | vBond / vManage / vSmart peer timed out | Loss on the path, or the controller is down |
 | `RXTRDWN` | Received a teardown from the peer | Look at the *peer's* side for the real reason |

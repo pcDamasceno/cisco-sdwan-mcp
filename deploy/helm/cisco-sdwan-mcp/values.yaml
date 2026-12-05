@@ -43,7 +43,8 @@ sdwan:
 
   # Name of a Secret holding SDWAN_PASSWORD. Every key in it is injected as an
   # environment variable, so the same Secret can also carry MCP auth secrets
-  # (MCP_AUTH_CLIENT_SECRET, MCP_AUTH_STATIC_TOKENS, ...).
+  # (MCP_AUTH_CLIENT_SECRET, MCP_AUTH_STATIC_TOKENS, ...) and, when background
+  # tasks are on, FASTMCP_DOCKET_URL (see README.md, "Background tasks").
   #
   # Create it in the release namespace before deploying:
   #   kubectl create secret generic cisco-sdwan-mcp-credentials \

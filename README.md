@@ -257,8 +257,9 @@ WARNING cisco_sdwan_mcp.tools: SDWAN_ENABLE_WRITES=true — configuration-changi
 
 vManage applies configuration asynchronously: a write returns a `task_id`,
 meaning *accepted*, not *applied*. Call `wait_for_task(task_id)`: one call
-that follows the job to the end and returns which devices succeeded and which
-failed. With [background tasks](#background-tasks) on, it runs as an MCP task.
+that follows the job to the end and returns which devices succeeded, which
+failed, and which ended in another state (`not_applied`, e.g. a push queued
+for an offline device). With [background tasks](#background-tasks) on, it runs as an MCP task.
 
 The intended flow for a template push, with a review step in the middle:
 

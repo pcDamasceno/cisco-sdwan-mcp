@@ -26,8 +26,10 @@ end (step 4) or the transport (the `sdwan-tunnel-quality` skill).
 
 ## 2. Control plane: can the device talk to the controllers?
 
-`get_control_connections(device)`. A healthy WAN edge has, per transport
-color, a connection to every vSmart and one to vManage. vBond connections
+`get_control_connections(device)`. A healthy WAN edge has a connection to its
+vSmarts on **every** transport color (two vSmarts per color by default, even
+when the fabric has more), and **one** connection to vManage, on a single
+color: vManage missing on the other colors is normal. vBond connections
 are transient and only appear while the device is (re)joining.
 
 | What you see | What it means |

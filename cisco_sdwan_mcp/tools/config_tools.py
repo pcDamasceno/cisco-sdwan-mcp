@@ -225,10 +225,11 @@ async def activate_vsmart_policy(
 
 TASK_STATUS_PATH = "/dataservice/device/action/status/{task_id}"
 _FINISHED_PREFIXES = ("success", "failure", "failed", "done")
+MAX_TASK_DEVICES = 50  # per-device rows returned to the model
 _sleep = asyncio.sleep  # seam: tests replace it so polling runs instantly
 
 
-async def _task_status(task_id: str) -> dict:
+async def _task_status(task_id: str, max_devices: int | None = MAX_TASK_DEVICES) -> dict:
     client = await get_client()
     payload = await client.get(TASK_STATUS_PATH.format(task_id=task_id))
 
@@ -252,7 +253,7 @@ async def _task_status(task_id: str) -> dict:
             }
             for d in devices
             if isinstance(d, dict)
-        ][:50],
+        ][:max_devices],
     }
 
 
@@ -262,6 +263,10 @@ def _device_finished(device: dict) -> bool:
 
 def _device_failed(device: dict) -> bool:
     return str(device.get("status") or "").strip().lower().startswith(("failure", "failed"))
+
+
+def _device_succeeded(device: dict) -> bool:
+    return str(device.get("status") or "").strip().lower().startswith("success")
 
 
 @sdwan_tool
@@ -284,8 +289,9 @@ async def wait_for_task(task_id: str, ctx: Context, timeout_minutes: float = 15,
 
     Call this right after a configuration-changing tool returns ``task_id``.
     It follows the job to the end, reporting progress as devices finish, and
-    returns which devices succeeded and which failed. Read-only: it never
-    changes anything, so it needs no approval.
+    returns which devices succeeded, which failed, and which ended in any
+    other state (``not_applied``, e.g. a push queued for an offline device).
+    Read-only: it never changes anything, so it needs no approval.
 
     On clients that support MCP background tasks this runs as a task (the
     client polls; nothing times out). Elsewhere it runs as a normal call
@@ -304,9 +310,12 @@ async def wait_for_task(task_id: str, ctx: Context, timeout_minutes: float = 15,
     polls = 0
 
     while True:
-        status = await _task_status(task_id)
+        status = await _task_status(task_id, max_devices=None)
         polls += 1
         devices = status.get("devices") or []
+        # Classify every device, return only the first rows: a failure past
+        # row 50 must still land in ``failed``.
+        status["devices"] = devices[:MAX_TASK_DEVICES]
         finished = [d for d in devices if _device_finished(d)]
         total = status.get("total") or len(devices) or None
         done = str(status.get("status") or "").strip().lower() == "done"
@@ -327,9 +336,23 @@ async def wait_for_task(task_id: str, ctx: Context, timeout_minutes: float = 15,
                             "wait_for_task again to keep waiting."}
         await _sleep(interval)
 
-    failed = [d.get("host-name") or d.get("deviceID") for d in devices if _device_failed(d)]
-    succeeded = [d.get("host-name") or d.get("deviceID") for d in devices
-                 if _device_finished(d) and not _device_failed(d)]
+    def name(d: dict) -> str:
+        return d.get("host-name") or d.get("deviceID")
+
+    failed = [name(d) for d in devices if _device_failed(d)]
+    succeeded = [name(d) for d in devices if _device_succeeded(d)]
+    # Neither Success nor Failure, e.g. "Done - Scheduled" (vManage queued the
+    # push for an offline device): the change is not on these devices.
+    not_applied = {name(d): d.get("status") for d in devices
+                   if not _device_failed(d) and not _device_succeeded(d)}
+    if failed:
+        note = f"{len(failed)} device(s) failed: read their 'activity' lines."
+    elif not_applied:
+        note = (f"{len(not_applied)} device(s) ended without Success (see "
+                "'not_applied'): the change is not on them yet.")
+    else:
+        note = ("Every device succeeded. Verify with check_device_health and a "
+                "running-config diff.")
     return {
         **status,
         "done": True,
@@ -337,7 +360,6 @@ async def wait_for_task(task_id: str, ctx: Context, timeout_minutes: float = 15,
         "polls": polls,
         "succeeded": succeeded,
         "failed": failed,
-        "note": ("Every device succeeded. Verify with check_device_health and a "
-                 "running-config diff." if not failed else
-                 f"{len(failed)} device(s) failed: read their 'activity' lines."),
+        "not_applied": not_applied,
+        "note": note,
     }
