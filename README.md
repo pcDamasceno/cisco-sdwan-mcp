@@ -773,6 +773,7 @@ live controller, so it covers the things that actually break in the field:
 - CSRF token handling, and controllers older than 19.2 that have no token
   endpoint
 - session expiry mid-session → one transparent re-login and retry
+- logout when the server stops, so restarts leave no vManage session behind
 - error translation: unreachable host, timeout, 403, non-JSON response
 - every read tool's filtering, projection and truncation
 - the write gate, verified in a fresh interpreter: the configuration tools are

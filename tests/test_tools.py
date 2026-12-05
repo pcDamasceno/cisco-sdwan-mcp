@@ -37,6 +37,20 @@ def vmanage(vmanage_factory):
 
 
 # ---------------------------------------------------------------------------
+# Server lifetime
+# ---------------------------------------------------------------------------
+async def test_the_server_logs_out_of_vmanage_when_it_stops(vmanage):
+    # vManage keeps a session that was never logged out for about a day.
+    fake, _ = vmanage
+
+    await call("list_devices")  # one server lifetime: start, one call, stop
+
+    assert fake.paths()[-1] == "/logout"
+    await call("list_devices")  # the next lifetime logs in again
+    assert fake.login_count == 2
+
+
+# ---------------------------------------------------------------------------
 # Inventory
 # ---------------------------------------------------------------------------
 async def test_list_devices_returns_all_devices(vmanage):

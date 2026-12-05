@@ -37,6 +37,9 @@ DATASERVICE = "/dataservice"
 _TOKEN_PATH = f"{DATASERVICE}/client/token"
 _LOGIN_PATH = "/j_security_check"
 _LOGOUT_PATH = "/logout"
+#: Seconds to wait for vManage to confirm a logout. It is a courtesy: a slow or
+#: dead controller must not hold up a re-login or the server's shutdown.
+_LOGOUT_TIMEOUT = 5.0
 
 
 def _is_login_page(response: httpx.Response) -> bool:
@@ -161,16 +164,30 @@ class VManageClient:
             if self._logins != seen:
                 return
             # Close the old session first: a 403 comes from one that is still
-            # alive, and vManage limits sessions per account. A controller
-            # that refuses the POST leaves it to idle out, as before.
-            try:
-                await self._send("POST", _LOGOUT_PATH, params=None, json=None)
-            except APIError:
-                pass
-            self._authenticated = False
-            self._token = None
-            self._client.cookies.clear()
+            # alive, and vManage limits sessions per account.
+            await self._end_session()
             await self.login()
+
+    async def _end_session(self) -> None:
+        """Tell vManage the session is over and forget it. Caller holds the lock.
+
+        Best effort: a controller that does not answer, or refuses the POST,
+        ends the session itself later.
+        """
+        try:
+            await self._send("POST", _LOGOUT_PATH, params=None, json=None,
+                             timeout=_LOGOUT_TIMEOUT)
+        except APIError:
+            pass
+        self._authenticated = False
+        self._token = None
+        self._client.cookies.clear()
+
+    async def logout(self) -> None:
+        """End the vManage session, if there is one. The next request logs in again."""
+        async with self._lock:
+            if self._authenticated:
+                await self._end_session()
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -208,12 +225,14 @@ class VManageClient:
         *,
         params: dict[str, Any] | None,
         json: Any,
+        timeout: Any = httpx.USE_CLIENT_DEFAULT,
     ) -> httpx.Response:
         headers = {"Accept": "application/json"}
         if self._token:
             headers["X-XSRF-TOKEN"] = self._token
         return await self._http(
-            method.upper(), path, params=params, json=json, headers=headers
+            method.upper(), path, params=params, json=json, headers=headers,
+            timeout=timeout,
         )
 
     @staticmethod
@@ -314,6 +333,12 @@ async def get_client() -> VManageClient:
                 _client = VManageClient()
     await _client._ensure_session()
     return _client
+
+
+async def logout_client() -> None:
+    """End the shared client's vManage session. The server calls this when it stops."""
+    if _client is not None:
+        await _client.logout()
 
 
 def set_client(client: VManageClient | None) -> None:

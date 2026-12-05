@@ -108,6 +108,11 @@ Each pod keeps its own authenticated vManage session. vManage limits
 concurrent sessions per account, so keep an eye on replica count on a large
 deployment rather than scaling out freely.
 
+A pod logs out of vManage when it is stopped (SIGTERM), so restarts and
+rollouts leave no sessions behind. The logout waits at most 5 seconds for
+vManage. A pod that is killed outright (SIGKILL, out of memory) cannot log out;
+vManage ends that session itself, which can take a day.
+
 ---
 
 ## Helm

@@ -93,6 +93,41 @@ async def test_expired_session_triggers_one_reauth_and_retry():
     await client.close()
 
 
+async def test_logout_ends_the_session_and_the_next_request_logs_in_again():
+    fake = FakeVManage({"/dataservice/device": {"data": []}})
+    client = make_client(fake)
+    await client.logout()  # no session yet: nothing to end
+    assert fake.paths() == []
+
+    await client.get_data("/dataservice/device")
+    await client.logout()
+
+    goodbye = fake.requests[-1]
+    assert goodbye.url.path == "/logout"
+    # A dead controller must not hold up shutdown for the whole request timeout.
+    assert goodbye.extensions["timeout"]["read"] == 5.0
+    await client.get_data("/dataservice/device")
+    assert fake.login_count == 2
+    await client.close()
+
+
+async def test_logout_gives_up_quietly_when_vmanage_is_unreachable():
+    def vmanage(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/logout":
+            raise httpx.ConnectError("connection refused")
+        if request.url.path == "/j_security_check":
+            return httpx.Response(200, headers={"set-cookie": "JSESSIONID=s1; Path=/"})
+        return httpx.Response(200, text="token")
+
+    client = VManageClient(settings(), transport=httpx.MockTransport(vmanage))
+    await client.login()
+
+    await client.logout()  # must not raise: the server is shutting down
+
+    assert client._authenticated is False
+    await client.close()
+
+
 async def test_http_error_surfaces_vmanage_message():
     fake = FakeVManage(
         {

@@ -19,6 +19,7 @@ vManage credentials come from the SDWAN_* variables; see .env.example.
 
 import logging
 import os
+import signal
 import sys
 
 from cisco_sdwan_mcp import background
@@ -99,11 +100,20 @@ def main() -> None:
         mcp.run(transport="stdio")
         return
 
-    mcp.run(
-        transport=transport,
-        host=os.getenv("MCP_HOST", "0.0.0.0"),
-        port=int(os.getenv("MCP_PORT", "8000")),
-    )
+    # SIGTERM (Kubernetes, `docker stop`) must unwind the stack the way Ctrl-C
+    # does. uvicorn drains, then hands the signal back, and its default action
+    # ends the process on the spot: the shutdown hook that logs out of vManage
+    # (mcp.py) would never run. Not for stdio: there the server stops when the
+    # client closes the pipe, and this handler would leave it waiting on stdin.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    try:
+        mcp.run(
+            transport=transport,
+            host=os.getenv("MCP_HOST", "0.0.0.0"),
+            port=int(os.getenv("MCP_PORT", "8000")),
+        )
+    except KeyboardInterrupt:
+        logger.info("Stopped by a signal.")
 
 
 if __name__ == "__main__":
