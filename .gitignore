@@ -20,10 +20,6 @@ htmlcov/
 .env
 deploy/kubernetes/secret.yaml
 
-# Lockfile — a template stays unpinned so new projects start fresh.
-# Remove this line in your own server repo to commit reproducible installs.
-uv.lock
-
 # Corporate CA certificates are environment-specific — keep the directory,
 # ignore its contents. Remove these lines if your CAs should be committed.
 certificates/*

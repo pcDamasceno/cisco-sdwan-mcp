@@ -10,7 +10,8 @@ template to a production WAN is the failure mode that matters here:
 2. **Confirmation gate.** Each write elicits an explicit approval from the
    user through the MCP client before it runs. Clients that do not implement
    elicitation must instead pass ``confirm=True``, which forces the decision
-   into the caller's hands rather than silently proceeding.
+   into the caller's hands rather than silently proceeding. The gate itself
+   lives in ``_approval.py`` and covers both MCP protocol eras.
 
 vManage applies these changes asynchronously and returns a task ID. Use
 ``get_task_status`` to follow one to completion — a returned ID means
@@ -19,40 +20,21 @@ vManage applies these changes asynchronously and returns a task ID. Use
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
+import mcp.types as mcp_types
 from fastmcp import Context
-from fastmcp.server.elicitation import AcceptedElicitation, DeclinedElicitation
 
 from cisco_sdwan_mcp.sdwan.client import get_client
+from cisco_sdwan_mcp.tools._approval import require_approval
 from cisco_sdwan_mcp.tools._helpers import sdwan_tool
 
 logger = logging.getLogger(__name__)
 
 
-async def _confirmed(ctx: Context, prompt: str, confirm: bool) -> tuple[bool, str]:
-    """Get the user's approval for a write.
-
-    Prefers MCP elicitation, so the human sees exactly what is about to
-    happen. Falls back to the caller-supplied ``confirm`` flag only when the
-    client cannot elicit.
-    """
-    try:
-        result = await ctx.elicit(prompt, response_type=None)
-    except Exception as exc:  # client does not support elicitation
-        logger.info("Elicitation unavailable (%s) — falling back to confirm flag.", exc)
-        if confirm:
-            return True, "Approved via confirm=True (client cannot prompt interactively)."
-        return False, (
-            "This change needs approval, and this MCP client does not support "
-            "interactive prompts. Re-run with confirm=True to proceed."
-        )
-
-    if isinstance(result, AcceptedElicitation):
-        return True, "Approved by the user."
-    if isinstance(result, DeclinedElicitation):
-        return False, "Declined by the user — no change was made."
-    return False, "Cancelled by the user — no change was made."
+# Kept under its old name: config_group_write_tools imports it from here.
+_confirmed = require_approval
 
 
 async def _config_group_conflicts(device_variables: list[dict]) -> list[dict]:
@@ -138,12 +120,15 @@ async def attach_device_template(
         str(d.get("csv-host-name") or d.get("csv-deviceId") or "?")
         for d in device_variables
     ]
-    approved, reason = await _confirmed(
+    gate = await _confirmed(
         ctx,
         f"Attach device template {template_id} to {len(device_variables)} device(s): "
         f"{', '.join(hostnames)}. This pushes configuration to production devices. Proceed?",
         confirm,
     )
+    if isinstance(gate, mcp_types.InputRequiredResult):
+        return gate  # 2026-07-28: client asks the user, then re-calls
+    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "template_id": template_id}
 
@@ -170,8 +155,8 @@ async def attach_device_template(
         "template_id": template_id,
         "devices": hostnames,
         "task_id": task_id,
-        "note": "vManage accepted the request. Poll get_task_status(task_id) "
-                "until it reports done before treating the push as complete.",
+        "note": "vManage accepted the request. Call wait_for_task(task_id) to "
+                "follow it to completion before treating the push as complete.",
     }
 
 
@@ -207,7 +192,7 @@ async def activate_vsmart_policy(
         }
     currently_active = [p.get("policyName") for p in policies if p.get("isPolicyActivated")]
 
-    approved, reason = await _confirmed(
+    gate = await _confirmed(
         ctx,
         f"Activate centralized policy {target.get('policyName')!r} ({policy_id}) "
         f"across the fabric"
@@ -215,6 +200,9 @@ async def activate_vsmart_policy(
         + ". This changes traffic handling on every vSmart. Proceed?",
         confirm,
     )
+    if isinstance(gate, mcp_types.InputRequiredResult):
+        return gate  # 2026-07-28: client asks the user, then re-calls
+    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "policy_id": policy_id}
 
@@ -230,20 +218,19 @@ async def activate_vsmart_policy(
         "policy_name": target.get("policyName"),
         "replaced": currently_active,
         "task_id": task_id,
-        "note": "vManage accepted the request. Poll get_task_status(task_id) "
-                "until it reports done before treating the activation as complete.",
+        "note": "vManage accepted the request. Call wait_for_task(task_id) to "
+                "follow it to completion before treating the activation as complete.",
     }
 
 
-@sdwan_tool
-async def get_task_status(task_id: str) -> dict:
-    """Check whether an asynchronous vManage task has finished.
+TASK_STATUS_PATH = "/dataservice/device/action/status/{task_id}"
+_FINISHED_PREFIXES = ("success", "failure", "failed", "done")
+_sleep = asyncio.sleep  # seam: tests replace it so polling runs instantly
 
-    Args:
-        task_id: The task ID returned by a configuration-changing tool.
-    """
+
+async def _task_status(task_id: str) -> dict:
     client = await get_client()
-    payload = await client.get(f"/dataservice/device/action/status/{task_id}")
+    payload = await client.get(TASK_STATUS_PATH.format(task_id=task_id))
 
     if not isinstance(payload, dict):
         return {"task_id": task_id, "status": "unknown", "raw": payload}
@@ -266,4 +253,91 @@ async def get_task_status(task_id: str) -> dict:
             for d in devices
             if isinstance(d, dict)
         ][:50],
+    }
+
+
+def _device_finished(device: dict) -> bool:
+    return str(device.get("status") or "").strip().lower().startswith(_FINISHED_PREFIXES)
+
+
+def _device_failed(device: dict) -> bool:
+    return str(device.get("status") or "").strip().lower().startswith(("failure", "failed"))
+
+
+@sdwan_tool
+async def get_task_status(task_id: str) -> dict:
+    """Check once whether an asynchronous vManage task has finished.
+
+    To wait for completion, prefer ``wait_for_task`` — one call instead of a
+    polling loop.
+
+    Args:
+        task_id: The task ID returned by a configuration-changing tool.
+    """
+    return await _task_status(task_id)
+
+
+@sdwan_tool(task=True)
+async def wait_for_task(task_id: str, ctx: Context, timeout_minutes: float = 15,
+                        poll_seconds: float = 5) -> dict:
+    """Wait for a vManage task (deploy, attach, activate) to finish and report per device.
+
+    Call this right after a configuration-changing tool returns ``task_id``.
+    It follows the job to the end, reporting progress as devices finish, and
+    returns which devices succeeded and which failed. Read-only: it never
+    changes anything, so it needs no approval.
+
+    On clients that support MCP background tasks this runs as a task (the
+    client polls; nothing times out). Elsewhere it runs as a normal call
+    bounded by ``timeout_minutes``.
+
+    Args:
+        task_id: The task ID returned by a configuration-changing tool.
+        timeout_minutes: Stop waiting after this long and return the current
+            state with ``timed_out: true``. Capped at 120.
+        poll_seconds: Seconds between status checks (5–60).
+    """
+    timeout = min(max(timeout_minutes, 0.0), 120.0) * 60
+    interval = min(max(poll_seconds, 5.0), 60.0)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    polls = 0
+
+    while True:
+        status = await _task_status(task_id)
+        polls += 1
+        devices = status.get("devices") or []
+        finished = [d for d in devices if _device_finished(d)]
+        total = status.get("total") or len(devices) or None
+        done = str(status.get("status") or "").strip().lower() == "done"
+
+        latest = next((d.get("currentActivity") for d in devices
+                       if not _device_finished(d) and d.get("currentActivity")), None)
+        await ctx.report_progress(
+            len(finished), total,
+            f"{len(finished)}/{total or '?'} devices finished"
+            + (f" — {latest}" if latest else ""),
+        )
+
+        if done or (total and len(finished) >= total):
+            break
+        if loop.time() + interval > deadline:
+            return {**status, "done": False, "timed_out": True, "polls": polls,
+                    "note": f"Still running after {timeout_minutes} min. Call "
+                            "wait_for_task again to keep waiting."}
+        await _sleep(interval)
+
+    failed = [d.get("host-name") or d.get("deviceID") for d in devices if _device_failed(d)]
+    succeeded = [d.get("host-name") or d.get("deviceID") for d in devices
+                 if _device_finished(d) and not _device_failed(d)]
+    return {
+        **status,
+        "done": True,
+        "timed_out": False,
+        "polls": polls,
+        "succeeded": succeeded,
+        "failed": failed,
+        "note": ("Every device succeeded. Verify with check_device_health and a "
+                 "running-config diff." if not failed else
+                 f"{len(failed)} device(s) failed: read their 'activity' lines."),
     }

@@ -11,6 +11,7 @@ from markdown import markdown
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
+from cisco_sdwan_mcp import background
 from cisco_sdwan_mcp.auth import build_auth_provider
 
 README_PATH = Path(__file__).resolve().parents[1] / "README.md"
@@ -21,6 +22,10 @@ mcp = FastMCP(
     name=os.getenv("MCP_SERVER_NAME", "cisco-sdwan-mcp"),
     auth=build_auth_provider(),
 )
+
+# Optional background tasks (SEP-2663) — see background.py. Registered before
+# any tool so task-capable tools find the extension in place.
+background.register(mcp)
 
 
 # Custom routes are served outside the authenticated MCP endpoint, so probes

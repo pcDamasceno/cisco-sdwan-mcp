@@ -30,6 +30,8 @@ approve it.
 - [Write protection](#write-protection)
 - [Tool reference](#tool-reference)
 - [Prompts](#prompts)
+- [Skills](#skills)
+- [Background tasks](#background-tasks)
 - [Resources](#resources)
 - [Connecting an MCP client](#connecting-an-mcp-client)
 - [Transports](#transports-http-vs-stdio)
@@ -53,7 +55,7 @@ approve it.
 | **Path quality** | `find_degraded_tunnels`, `get_tunnel_statistics`, `get_interface_statistics` |
 | **Templates & policy** | `list_device_templates`, `get_device_template`, `list_feature_templates`, `list_policies`, `get_template_input_variables` |
 | **Config groups & profiles** | `list_config_groups`, `get_config_group`, `get_device_config_group`, `get_config_group_device_variables`, `list_feature_profiles`, `get_feature_profile`, `get_parcel`, `get_parcel_schema`, `get_device_running_config` |
-| **Configuration** *(opt-in)* | `attach_device_template`, `activate_vsmart_policy`, `update_parcel`, `update_cli_addon_config`, `deploy_config_group`, `get_task_status` |
+| **Configuration** *(opt-in)* | `attach_device_template`, `activate_vsmart_policy`, `update_parcel`, `update_cli_addon_config`, `deploy_config_group`, `get_task_status`, `wait_for_task` |
 
 Plus four workflow [prompts](#prompts) and three [resources](#resources).
 
@@ -107,6 +109,9 @@ uv sync --extra dev
 # with pip
 pip install -e ".[dev]"
 ```
+
+Add the `tasks` extra for [background tasks](#background-tasks):
+`pip install "cisco-sdwan-mcp[tasks]"` or `uv sync --extra dev --extra tasks`.
 
 ### Configure
 
@@ -191,6 +196,9 @@ Everything is environment-driven; `.env.example` is the annotated reference.
 | `MCP_PORT` | `8000` | Bind port (HTTP only) |
 | `MCP_AUTH` | `none` | How MCP *clients* authenticate to this server |
 | `LOG_LEVEL` | `INFO` | Python log level |
+| `SDWAN_SKILLS` | `true` | Serve the bundled [agent skills](#skills); `false` serves none |
+| `SDWAN_TASKS` | `auto` | [Background tasks](#background-tasks): `auto` = on when the `tasks` extra is installed; `true` / `false` |
+| `FASTMCP_DOCKET_URL` | `memory://` | Task store. Use `redis://host:6379/0` with more than one replica |
 
 > `SDWAN_USERNAME`/`SDWAN_PASSWORD` authenticate **this server to vManage**.
 > `MCP_AUTH` governs how **clients authenticate to this server**. They are
@@ -224,6 +232,14 @@ through MCP elicitation, naming the template or policy and the devices
 affected, before anything reaches vManage. Clients that do not implement
 elicitation cannot silently proceed — the call is refused unless the caller
 passes `confirm=true`, which puts the decision in a human's hands either way.
+`confirm=true` is ignored when the client *can* prompt.
+
+The prompt works on both MCP protocol eras. On **2026-07-28** connections the
+tool returns an `InputRequiredResult` (multi-round-trip requests, SEP-2322) and
+the client re-sends the call with the answer; on **2025-11-25** and earlier it
+uses classic `elicitation/create`. On the new era the approval is bound to a
+hash of the exact prompt: if vManage state changes between the prompt and the
+answer, the user is asked again. See `tools/_approval.py`.
 
 ```bash
 SDWAN_ENABLE_WRITES=true uv run python -m cisco_sdwan_mcp.server
@@ -240,8 +256,9 @@ WARNING cisco_sdwan_mcp.tools: SDWAN_ENABLE_WRITES=true — configuration-changi
 > read-only vManage role — do not rely on this flag alone.
 
 vManage applies configuration asynchronously: a write returns a `task_id`,
-meaning *accepted*, not *applied*. Poll `get_task_status(task_id)` until it
-reports done.
+meaning *accepted*, not *applied*. Call `wait_for_task(task_id)`: one call
+that follows the job to the end and returns which devices succeeded and which
+failed. With [background tasks](#background-tasks) on, it runs as an MCP task.
 
 The intended flow for a template push, with a review step in the middle:
 
@@ -251,7 +268,7 @@ get_device_template            → see what it configures and who has it
 get_template_input_variables   → the exact per-device values (read-only preview)
 check_device_health            → never push to an already-broken device
 attach_device_template         → asks for approval, returns a task_id
-get_task_status                → confirm it actually landed
+wait_for_task                  → follow the job; per-device success/failure
 ```
 
 And for a config-group fabric, where edits and deploys are separate steps:
@@ -263,7 +280,7 @@ get_parcel_schema                → which parcel a setting lives in, and its sh
 update_parcel                    → asks for approval; changes intent only
 get_device_running_config        → snapshot before the push
 deploy_config_group              → asks for approval, returns a task_id
-get_task_status                  → confirm it landed, then re-diff the running config
+wait_for_task                    → follow the job, then re-diff the running config
 ```
 
 ---
@@ -272,6 +289,12 @@ get_task_status                  → confirm it landed, then re-diff the running
 
 Every tool takes `limit` (cap on records) and most take `detailed` (return all
 vManage fields instead of the summary set).
+
+Device-scoped tools accept a hostname, system IP or chassis number. When the
+identifier matches no device exactly, the tool asks the user to pick from the
+closest matches (MCP elicitation) and then finishes the same call. It never
+picks one on its own, even if only one is close. Clients that cannot prompt
+get a `DeviceNotFound` error listing the candidates instead.
 
 ### Inventory
 
@@ -292,6 +315,8 @@ vManage fields instead of the summary set).
 | `get_bfd_sessions(device, state)` | Data-plane tunnels to other edges. Check when sites reach controllers but not each other. |
 | `get_omp_peers(device)` | OMP peering — control up but OMP down means no overlay routes. |
 | `get_interfaces(device, vpn_id, interface_name)` | Interface status, addressing and error counters. |
+
+| `sweep_fabric_health(device_type, site_id, concurrency, max_devices)` | **`check_device_health` across the fabric**: lists every edge with a problem. Devices vManage already marks unreachable are reported without polling. Runs as a [background task](#background-tasks) when available. |
 
 These poll the device through vManage, so they reflect live state but cost a
 round trip to the edge. Prefer `check_device_health` over three separate calls.
@@ -369,6 +394,61 @@ control plane before data plane, evidence before conclusions.
 | `fabric_health_report(hours)` | A whole-fabric report: devices, alarms, path quality, recommendations |
 | `analyse_path_quality(hours, site)` | Tunnel performance, clustered by color / site / device to point at the cause |
 | `review_template_change(template_id)` | Pre-change review with an explicit go/no-go — recommends only, never attaches |
+
+---
+
+## Skills
+
+[Agent Skills](https://agentskills.io/specification) served over the MCP Skills
+extension (SEP-2640). A prompt is something the *user* picks from a menu. A
+skill is methodology the *model* loads on its own when the task calls for it:
+only the name and description sit in context until then.
+
+| Skill | Use it for | Supporting files |
+|---|---|---|
+| `sdwan-site-triage` | Site/device down, unreachable or slow: control plane → BFD → interfaces → history | Control-connection states and failure codes; causes of BFD down with control up |
+| `sdwan-change-workflow` | Any change: management mode, pre-checks, baseline, edit, staged deploy, verify, rollback | A checklist to fill in during the change |
+| `sdwan-tunnel-quality` | Loss/latency/jitter analysis clustered by color, site, device or provider | SLA starting points by traffic type |
+
+Every client can read the files as resources (`skill://sdwan-site-triage/SKILL.md`,
+…). Clients on MCP 2026-07-28 that opt into the extension also get
+`skills/list` / `skills/get`, with a digest per file for caching.
+
+To add one, create `cisco_sdwan_mcp/skills/<name>/SKILL.md` with `name` (equal
+to the folder name: lowercase, digits, hyphens) and `description` in the YAML
+frontmatter. The server refuses to start on an invalid skill, and
+`tests/test_skills.py` fails if a skill names a tool that does not exist.
+
+---
+
+## Background tasks
+
+Optional (MCP Tasks extension, SEP-2663). A task-capable tool answers with a
+task handle instead of blocking; the client polls and shows progress until the
+result is ready, so nothing times out on long jobs.
+
+| Tool | Progress shown |
+|---|---|
+| `wait_for_task(task_id)` | `3/5 devices finished — BR1-EDGE1: Pushing configuration` |
+| `sweep_fabric_health()` | `12/40 checked — BR7-EDGE1: PROBLEM` |
+
+Enable with the `tasks` extra (`SDWAN_TASKS=auto` turns it on when installed).
+Only clients on MCP 2026-07-28 that support tasks get the background
+behaviour; every other client runs the same tools as ordinary calls, with the
+same result.
+
+**Write tools never run as tasks.** A task worker has no live connection to
+the client, so it cannot tell whether the client can show the approval prompt.
+Writes stay synchronous (approve, then submit) and hand the wait to the
+read-only `wait_for_task`. Approval requested from inside a task is refused,
+`confirm=true` included.
+
+**Multiple replicas need Redis.** The default store is in memory, per process.
+The bundled Helm chart and Kubernetes manifests run 2 replicas, so set
+`FASTMCP_DOCKET_URL=redis://…` (Redis or Valkey) on every replica, or a task
+started on one is not found on another. The server warns at startup when
+tasks are on with the in-memory store. The Docker image leaves tasks out
+unless built with `--build-arg EXTRAS=tasks`.
 
 ---
 
@@ -714,6 +794,7 @@ environment.
 │   ├── mcp.py                    ← Shared FastMCP instance, auth wiring, /healthz
 │   ├── auth.py                   ← MCP client authentication factory (MCP_AUTH)
 │   ├── server.py                 ← Entry point: transport selection, startup logging
+│   ├── background.py             ← Optional background tasks (SEP-2663)
 │   ├── sdwan/                    ← vManage integration layer (no MCP knowledge)
 │   │   ├── config.py             ← SDWAN_* settings
 │   │   ├── client.py             ← Async client: login, CSRF, session recovery
@@ -721,6 +802,8 @@ environment.
 │   │   └── errors.py             ← Exception hierarchy
 │   ├── tools/
 │   │   ├── _helpers.py           ← @sdwan_tool, device resolution
+│   │   ├── _approval.py          ← Write approval gate (both MCP protocol eras)
+│   │   ├── _device_picker.py     ← "Which device did you mean?" elicitation
 │   │   ├── inventory_tools.py    ← Devices and fabric summary
 │   │   ├── monitoring_tools.py   ← Control plane, BFD, OMP, interfaces, health
 │   │   ├── alarm_tools.py        ← Alarms and events
@@ -730,6 +813,8 @@ environment.
 │   │   ├── config_tools.py       ← Template/policy writes — imported only when enabled
 │   │   └── config_group_write_tools.py ← Parcel/CLI/deploy writes — same gate
 │   ├── resources/sdwan_resources.py
+│   ├── resources/sdwan_skills.py ← Registers the skills/ folder (SEP-2640)
+│   ├── skills/                   ← Agent skills: one folder per skill, SKILL.md + files
 │   └── prompts/sdwan_prompts.py
 ├── tests/
 │   ├── conftest.py               ← Fake vManage (httpx.MockTransport)

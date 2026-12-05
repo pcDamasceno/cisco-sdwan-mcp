@@ -118,7 +118,7 @@ async def test_get_control_connections_resolves_hostname_to_device_id(vmanage):
 async def test_unknown_device_returns_an_error_with_candidates(vmanage):
     result = await call("get_control_connections", {"device": "GHOST"})
 
-    assert result["error"] == "SDWANError"
+    assert result["error"] == "DeviceNotFound"
     assert "BR1-EDGE1" in result["message"]
 
 

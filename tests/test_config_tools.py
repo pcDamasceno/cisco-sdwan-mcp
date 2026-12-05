@@ -45,8 +45,10 @@ DEVICE_VARIABLES = [
 ]
 
 
-async def call(name: str, args: dict, *, elicit=None):
-    async with Client(mcp, elicitation_handler=elicit) as client:
+async def call(name: str, args: dict, *, elicit=None, mode: str = "auto"):
+    # mode="auto" negotiates MCP 2026-07-28 (approval via InputRequiredResult);
+    # mode="legacy" negotiates 2025-11-25 (approval via imperative elicitation).
+    async with Client(mcp, elicitation_handler=elicit, mode=mode) as client:
         result = await client.call_tool(name, args)
     if getattr(result, "data", None) is not None:
         return result.data
@@ -54,7 +56,11 @@ async def call(name: str, args: dict, *, elicit=None):
 
 
 async def accept(message, response_type, params, ctx):
-    return None  # plain accept
+    return {"value": True}  # box ticked
+
+
+async def submit_unticked(message, response_type, params, ctx):
+    return {"value": False}  # form submitted, box left unticked
 
 
 async def decline(message, response_type, params, ctx):
@@ -69,13 +75,15 @@ def vmanage(vmanage_factory):
 # ---------------------------------------------------------------------------
 # attach_device_template
 # ---------------------------------------------------------------------------
-async def test_attach_applies_after_the_user_approves(vmanage):
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_attach_applies_after_the_user_approves(vmanage, mode):
     fake, _ = vmanage
 
     result = await call(
         "attach_device_template",
         {"template_id": "tmpl-001", "device_variables": DEVICE_VARIABLES},
         elicit=accept,
+        mode=mode,
     )
 
     assert result["applied"] is True
@@ -85,17 +93,48 @@ async def test_attach_applies_after_the_user_approves(vmanage):
     assert body["deviceTemplateList"][0]["device"] == DEVICE_VARIABLES
 
 
-async def test_attach_does_not_call_vmanage_when_declined(vmanage):
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_attach_does_not_call_vmanage_when_declined(vmanage, mode):
     fake, _ = vmanage
 
     result = await call(
         "attach_device_template",
         {"template_id": "tmpl-001", "device_variables": DEVICE_VARIABLES},
         elicit=decline,
+        mode=mode,
     )
 
     assert result["applied"] is False
     assert "Declined" in result["reason"]
+    assert ATTACH_PATH not in fake.paths()
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_attach_unticked_submission_is_not_approval(vmanage, mode):
+    fake, _ = vmanage
+
+    result = await call(
+        "attach_device_template",
+        {"template_id": "tmpl-001", "device_variables": DEVICE_VARIABLES},
+        elicit=submit_unticked,
+        mode=mode,
+    )
+
+    assert result["applied"] is False
+    assert ATTACH_PATH not in fake.paths()
+
+
+async def test_attach_confirm_flag_cannot_bypass_an_interactive_client(vmanage):
+    fake, _ = vmanage
+
+    result = await call(
+        "attach_device_template",
+        {"template_id": "tmpl-001", "device_variables": DEVICE_VARIABLES,
+         "confirm": True},
+        elicit=decline,
+    )
+
+    assert result["applied"] is False
     assert ATTACH_PATH not in fake.paths()
 
 
@@ -187,6 +226,31 @@ async def test_activate_unknown_policy_lists_the_real_ones(vmanage):
     assert result["error"] == "PolicyNotFound"
     assert {p["policyId"] for p in result["known_policies"]} == {"pol-001", "pol-002"}
     assert not any("activate" in p for p in fake.paths())
+
+
+async def test_activate_reasks_when_the_change_shifts_between_legs(vmanage):
+    """2026-07-28 re-runs the tool on the retry leg. If what would be applied
+    changed after the user saw the prompt, their "yes" must not carry over."""
+    fake, _ = vmanage
+    prompts: list[str] = []
+
+    async def approve_then_watch(message, response_type, params, ctx):
+        prompts.append(message)
+        if len(prompts) == 1:
+            # Someone activates another policy while the user is reading.
+            policies = [dict(p) for p in VSMART_POLICIES]
+            policies.append({"policyId": "pol-003", "policyName": "Hotfix",
+                             "isPolicyActivated": True})
+            fake.routes["/dataservice/template/policy/vsmart"] = {"data": policies}
+        return {"value": True}
+
+    result = await call("activate_vsmart_policy", {"policy_id": "pol-002"},
+                        elicit=approve_then_watch)
+
+    assert len(prompts) == 2
+    assert "CHANGED" in prompts[1] and "Hotfix" in prompts[1]
+    assert result["applied"] is True
+    assert "Hotfix" in result["replaced"]
 
 
 async def test_activate_does_not_call_vmanage_when_declined(vmanage):
