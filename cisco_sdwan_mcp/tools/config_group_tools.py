@@ -382,7 +382,9 @@ async def get_feature_profile(profile_type: str, profile_id: str,
     ptype = profile_type.strip().lower()
     payload = await client.get(
         f"{FEATURE_PROFILE_BASE}/{ptype}/{profile_id}",
-        params={"details": "true"},
+        # policy-object profiles reject the parameter (HTTP 400 on 20.18) and
+        # list their parcels without it.
+        params=None if ptype == "policy-object" else {"details": "true"},
     )
     if detailed or not isinstance(payload, dict):
         return {"profile": payload}

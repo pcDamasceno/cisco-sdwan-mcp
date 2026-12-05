@@ -142,6 +142,29 @@ async def test_get_feature_profile_builds_parcel_paths(vmanage):
     }]
 
 
+async def test_get_feature_profile_reads_a_policy_object_profile(vmanage_factory):
+    # vManage 20.18 answers HTTP 400 "Invalid Query Param details" for this type.
+    def policy_objects(request: httpx.Request) -> httpx.Response:
+        if "details" in request.url.params:
+            return httpx.Response(400, json={"error": {"message": "Invalid Query Param details"}})
+        return httpx.Response(200, json={
+            "profileName": "Default_Policy_Object_Profile",
+            "associatedProfileParcels": [
+                {"parcelId": "p-1", "parcelType": "app-list", "payload": {"name": "Apps"}}],
+        })
+
+    vmanage_factory({
+        "/dataservice/v1/feature-profile/sdwan/policy-object/prof-po-1": policy_objects})
+
+    result = await call(
+        "get_feature_profile",
+        {"profile_type": "policy-object", "profile_id": "prof-po-1"},
+    )
+
+    assert result["parcels"] == [{
+        "parcelType": "app-list", "parcelId": "p-1", "parcelPath": "app-list", "name": "Apps"}]
+
+
 async def test_get_parcel_returns_the_payload(vmanage):
     result = await call("get_parcel", {
         "profile_type": "system", "profile_id": "prof-sys-1",

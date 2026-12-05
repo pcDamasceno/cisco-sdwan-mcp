@@ -269,7 +269,23 @@ async def test_a_list_vmanage_did_not_cut_costs_no_second_request(vmanage):
     result = await call("list_alarms")
 
     assert result["count"] == 2 and "truncated" not in result
+    assert "incomplete" not in result
     assert "/dataservice/alarms/page" not in fake.paths()
+
+
+async def test_list_alarms_says_when_its_breakdowns_are_partial(vmanage_factory):
+    # by_severity counts the rows that were read, not the 250 the window holds.
+    rows = [{"severity": "Major", "component": "BFD"}] * 100
+    vmanage_factory({
+        **READ_ROUTES,
+        "/dataservice/alarms": {"data": rows},
+        "/dataservice/alarms/page": {"data": rows[:1], "pageInfo": {"totalCount": 250}},
+    })
+
+    result = await call("list_alarms")
+
+    assert result["count"] == 250 and result["by_severity"] == {"Major": 100}
+    assert "newest 100 of 250 alarms" in result["incomplete"]
 
 
 async def test_fractional_hours_are_rounded_up_and_reported(vmanage):

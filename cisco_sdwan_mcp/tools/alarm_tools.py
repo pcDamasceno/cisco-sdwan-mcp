@@ -33,6 +33,16 @@ EVENT_BATCH = 1000  # events downloaded per list_events call, unless limit asks 
 NARROW_STEPS = 10  # count requests spent on finding a window that small
 
 
+def _partial(records: list[dict], total: int, noun: str) -> dict:
+    """A note for a result whose breakdowns cover less than the whole window."""
+    if total <= len(records):
+        return {}
+    return {"incomplete": (
+        f"by_severity and by_component cover only the newest {len(records)} "
+        f"of {total} {noun}. Use a shorter window or a filter for full coverage."
+    )}
+
+
 @sdwan_tool
 async def list_alarms(
     hours: float = 24,
@@ -42,6 +52,9 @@ async def list_alarms(
     limit: int = DEFAULT_LIMIT,
 ) -> dict:
     """List fabric alarms raised in a recent time window.
+
+    ``count`` is the window's real total. When it holds more alarms than are
+    read, the result carries ``incomplete``: the breakdowns cover fewer.
 
     Args:
         hours: How far back to look, rounded up to whole hours. Defaults to
@@ -83,6 +96,7 @@ async def list_alarms(
         window_hours=hours,
         by_severity=count_by(records, "severity"),
         by_component=count_by(records, "component"),
+        **_partial(records, total, "alarms"),
     )
 
 
@@ -194,12 +208,7 @@ async def list_events(
 
     records, total = await _newest_events(hours, rules, limit)
 
-    extra = {}
-    if total > len(records):
-        extra["incomplete"] = (
-            f"by_severity and by_component cover only the newest {len(records)} "
-            f"of {total} events. Use a shorter window or a filter for full coverage."
-        )
+    extra = _partial(records, total, "events")
     if component and not records:
         # vManage matches the component exactly: "bfd" finds nothing, "BFD" does.
         extra["hint"] = (
