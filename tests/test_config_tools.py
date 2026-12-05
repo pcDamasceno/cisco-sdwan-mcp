@@ -272,3 +272,39 @@ async def test_get_task_status_summarises_the_task(vmanage):
     assert result["status"] == "done"
     assert result["total"] == 1
     assert result["devices"][0]["host-name"] == "BR1-EDGE1"
+
+
+# ---------------------------------------------------------------------------
+# deactivate_vsmart_policy
+# ---------------------------------------------------------------------------
+DEACTIVATE_PATH = "/dataservice/template/policy/vsmart/deactivate/pol-001"
+
+
+@pytest.fixture
+def with_deactivate(vmanage_factory):
+    return vmanage_factory({**WRITE_ROUTES, DEACTIVATE_PATH: {"id": "task-ghi"}})
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_deactivate_applies_to_the_active_policy_after_approval(with_deactivate, mode):
+    fake, _ = with_deactivate
+
+    result = await call("deactivate_vsmart_policy", {"policy_id": "pol-001"},
+                        elicit=accept, mode=mode)
+
+    assert result["applied"] is True
+    assert result["task_id"] == "task-ghi"
+    assert DEACTIVATE_PATH in fake.paths()
+
+
+async def test_deactivate_refuses_an_inactive_policy_and_a_decline(with_deactivate):
+    fake, _ = with_deactivate
+
+    inactive = await call("deactivate_vsmart_policy",
+                          {"policy_id": "pol-002", "confirm": True})
+    declined = await call("deactivate_vsmart_policy", {"policy_id": "pol-001"},
+                          elicit=decline)
+
+    assert inactive["error"] == "PolicyNotActive"
+    assert declined["applied"] is False
+    assert not any("deactivate" in path for path in fake.paths())

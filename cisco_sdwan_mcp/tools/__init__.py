@@ -4,7 +4,7 @@ Tool registrations.
 Importing a module runs its ``@sdwan_tool`` decorators, which register the
 tools with the shared FastMCP instance. Add a new module → add one import line.
 
-``config_tools`` is deliberately conditional: with ``SDWAN_ENABLE_WRITES``
+The write modules are deliberately conditional: with ``SDWAN_ENABLE_WRITES``
 unset or false the configuration-changing tools are never imported, so they
 are absent from the tool list the model sees and the server is read-only by
 construction rather than by policy.
@@ -28,6 +28,7 @@ if writes_enabled():
     from cisco_sdwan_mcp.tools import (  # noqa: F401
         config_group_write_tools,
         config_tools,
+        device_action_tools,
     )
 
     logger.warning(

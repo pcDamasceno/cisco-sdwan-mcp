@@ -309,3 +309,54 @@ async def test_deploy_refuses_without_approval(vmanage):
 
     assert result["applied"] is False
     assert DEPLOY_PATH not in fake.paths()
+
+
+# ---------------------------------------------------------------------------
+# update_config_group_device_variables
+# ---------------------------------------------------------------------------
+VARIABLES_PATH = "/dataservice/v1/config-group/cg-0001/device/variables"
+SET_VARIABLES = "update_config_group_device_variables"
+
+
+async def test_update_device_variables_sends_the_whole_list_back(vmanage):
+    fake, _ = vmanage
+
+    result = await call(SET_VARIABLES, {
+        "group": "CG_SITE_1", "device": "BR1-EDGE1",
+        "updates": {"host_name": "BR1-EDGE1-NEW"}, "confirm": True,
+    })
+
+    assert result["applied"] is True
+    assert result["changes"] == [
+        {"name": "host_name", "old": "BR1-EDGE1", "new": "BR1-EDGE1-NEW"}]
+    assert fake.json_body(VARIABLES_PATH) == {
+        "solution": "sdwan",
+        "devices": [{
+            "device-id": "C8K-AAAA-0001",
+            "variables": [
+                {"name": "system_ip", "value": "10.0.0.11"},  # untouched, kept
+                {"name": "host_name", "value": "BR1-EDGE1-NEW"},
+            ],
+        }],
+    }
+
+
+async def test_update_device_variables_refuses_typos_no_ops_and_no_approval(vmanage):
+    fake, _ = vmanage
+    target = {"group": "CG_SITE_1", "device": "BR1-EDGE1"}
+
+    typo = await call(SET_VARIABLES, {
+        **target, "updates": {"hostname": "x"}, "confirm": True})
+    same = await call(SET_VARIABLES, {
+        **target, "updates": {"host_name": "BR1-EDGE1"}, "confirm": True})
+    unapproved = await call(SET_VARIABLES, {
+        **target, "updates": {"host_name": "x"}})
+    stranger = await call(SET_VARIABLES, {
+        "group": "CG_SITE_1", "device": "BR2-EDGE1",
+        "updates": {"host_name": "x"}, "confirm": True})
+
+    assert typo["error"] == "UnknownVariable" and "host_name" in typo["variables"]
+    assert same["applied"] is False and unapproved["applied"] is False
+    assert stranger["error"] == "DeviceNotInGroup"
+    assert not [r for r in fake.requests
+                if r.url.path == VARIABLES_PATH and r.method == "PUT"]

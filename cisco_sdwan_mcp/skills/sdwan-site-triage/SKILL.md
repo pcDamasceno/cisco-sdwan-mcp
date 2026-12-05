@@ -53,7 +53,10 @@ are transient and only appear while the device is (re)joining.
 
 `get_interfaces(device, vpn_id="0")` lists the transport interfaces. Look for
 admin-up/oper-down, and for errors or drops that grow between two calls.
-`get_interface_statistics(device, hours=1)` gives the trend.
+`get_interface_statistics(device, hours=1)` gives the trend. A port that is
+stuck can be bounced with `reset_interface(device, interface)` when the server
+has writes enabled: that is a change, so follow the `sdwan-change-workflow`
+skill.
 
 ## 5. Correlate with history
 

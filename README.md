@@ -55,7 +55,8 @@ approve it.
 | **Path quality** | `find_degraded_tunnels`, `get_tunnel_statistics`, `get_interface_statistics` |
 | **Templates & policy** | `list_device_templates`, `get_device_template`, `list_feature_templates`, `list_policies`, `get_template_input_variables` |
 | **Config groups & profiles** | `list_config_groups`, `get_config_group`, `get_device_config_group`, `get_config_group_device_variables`, `list_feature_profiles`, `get_feature_profile`, `get_parcel`, `get_parcel_schema`, `get_device_running_config` |
-| **Configuration** *(opt-in)* | `attach_device_template`, `activate_vsmart_policy`, `update_parcel`, `update_cli_addon_config`, `deploy_config_group`, `get_task_status`, `wait_for_task` |
+| **Configuration** *(opt-in)* | `attach_device_template`, `activate_vsmart_policy`, `deactivate_vsmart_policy`, `update_parcel`, `update_cli_addon_config`, `update_config_group_device_variables`, `deploy_config_group`, `get_task_status`, `wait_for_task` |
+| **Device actions** *(opt-in)* | `reboot_device`, `reset_interface` |
 
 Plus four workflow [prompts](#prompts) and three [resources](#resources).
 
@@ -279,6 +280,7 @@ get_device_config_group          → which group owns the device
 get_feature_profile / get_parcel → find the parcel and its current values
 get_parcel_schema                → which parcel a setting lives in, and its shape
 update_parcel                    → asks for approval; changes intent only
+update_config_group_device_variables → same, for one device's values (hostname, addressing)
 get_device_running_config        → snapshot before the push
 deploy_config_group              → asks for approval, returns a task_id
 wait_for_task                    → follow the job, then re-diff the running config
@@ -379,8 +381,19 @@ With writes enabled, the config-group counterparts to a template push are
 (append/replace raw IOS-XE lines in a CLI add-on profile, returns a diff) and
 `deploy_config_group` (push the group to named member devices — the only step
 that touches production). Edits mark members `configGroupUpToDate: false`
-until deployed. `attach_device_template` refuses devices a config group
+until deployed. `update_config_group_device_variables` changes one device's
+variable values (hostname, system IP, interface addressing) and is deployed the
+same way. `attach_device_template` refuses devices a config group
 manages, so the two configuration models cannot fight over a device.
+
+`deactivate_vsmart_policy` takes the active centralized policy off the fabric:
+the way back from an activation when there is no earlier policy to activate.
+
+Two device actions change state, not configuration, and need the same approval:
+`reboot_device(device)` (one WAN edge, returns a `task_id`) and
+`reset_interface(device, interface)` (shut and re-enable one port). Both
+require the device's exact name: a near miss is an error, never a pick list,
+and controllers are refused.
 
 ---
 

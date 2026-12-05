@@ -68,8 +68,9 @@ sdwan:
 
   # false — configuration-changing tools are not registered at all, so the
   #   model cannot see or call them. The server is read-only.
-  # true  — attach_device_template, activate_vsmart_policy and get_task_status
-  #   are registered; each still requires explicit user approval per call.
+  # true  — the configuration-changing tools and device actions (README.md,
+  #   "Configuration" and "Device actions") are registered; each still
+  #   requires explicit user approval per call.
   # This governs the tool surface, not what the vManage account may do — pair
   # it with an account that holds only the privileges you intend to grant.
   enableWrites: false

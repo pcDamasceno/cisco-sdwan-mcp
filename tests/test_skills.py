@@ -19,6 +19,7 @@ import cisco_sdwan_mcp.resources  # noqa: F401
 import cisco_sdwan_mcp.tools  # noqa: F401
 import cisco_sdwan_mcp.tools.config_group_write_tools  # noqa: F401
 import cisco_sdwan_mcp.tools.config_tools  # noqa: F401
+import cisco_sdwan_mcp.tools.device_action_tools  # noqa: F401
 
 EXPECTED = {"sdwan-site-triage", "sdwan-change-workflow", "sdwan-tunnel-quality"}
 

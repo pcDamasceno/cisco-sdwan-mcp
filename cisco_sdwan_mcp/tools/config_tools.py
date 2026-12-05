@@ -160,6 +160,17 @@ async def attach_device_template(
     }
 
 
+def _policy_not_found(policy_id: str, policies: list[dict]) -> dict:
+    return {
+        "error": "PolicyNotFound",
+        "message": f"No vSmart policy with ID {policy_id!r}.",
+        "known_policies": [
+            {"policyId": p.get("policyId"), "policyName": p.get("policyName")}
+            for p in policies[:25]
+        ],
+    }
+
+
 @sdwan_tool
 async def activate_vsmart_policy(
     policy_id: str,
@@ -182,14 +193,7 @@ async def activate_vsmart_policy(
     policies = await client.get_data("/dataservice/template/policy/vsmart")
     target = next((p for p in policies if p.get("policyId") == policy_id), None)
     if target is None:
-        return {
-            "error": "PolicyNotFound",
-            "message": f"No vSmart policy with ID {policy_id!r}.",
-            "known_policies": [
-                {"policyId": p.get("policyId"), "policyName": p.get("policyName")}
-                for p in policies[:25]
-            ],
-        }
+        return _policy_not_found(policy_id, policies)
     currently_active = [p.get("policyName") for p in policies if p.get("isPolicyActivated")]
 
     gate = await _confirmed(
@@ -220,6 +224,70 @@ async def activate_vsmart_policy(
         "task_id": task_id,
         "note": "vManage accepted the request. Call wait_for_task(task_id) to "
                 "follow it to completion before treating the activation as complete.",
+    }
+
+
+@sdwan_tool
+async def deactivate_vsmart_policy(
+    policy_id: str,
+    ctx: Context,
+    confirm: bool = False,
+) -> dict:
+    """Deactivate the active centralized (vSmart) policy, leaving the fabric with none.
+
+    The way back from ``activate_vsmart_policy`` when there is no earlier
+    policy to activate instead. With no centralized policy the vSmarts stop
+    applying its control, data and application-aware routing rules, and the
+    fabric falls back to default routing between all sites. To switch to
+    another policy, activate that one directly: it replaces the active one.
+
+    Args:
+        policy_id: The active vSmart policy's ID, from ``list_policies``.
+        confirm: Approve the change when the client cannot prompt
+            interactively. Ignored when elicitation is available.
+    """
+    client = await get_client()
+
+    policies = await client.get_data("/dataservice/template/policy/vsmart")
+    target = next((p for p in policies if p.get("policyId") == policy_id), None)
+    if target is None:
+        return _policy_not_found(policy_id, policies)
+    if not target.get("isPolicyActivated"):
+        return {
+            "error": "PolicyNotActive",
+            "applied": False,
+            "message": f"Policy {target.get('policyName')!r} is not active — "
+                       "there is nothing to deactivate.",
+            "active_policies": [p.get("policyName") for p in policies
+                                if p.get("isPolicyActivated")],
+        }
+
+    gate = await _confirmed(
+        ctx,
+        f"Deactivate centralized policy {target.get('policyName')!r} ({policy_id}) "
+        "across the fabric. No centralized policy will be active afterwards: its "
+        "control, data and app-route rules stop applying on every vSmart. Proceed?",
+        confirm,
+    )
+    if isinstance(gate, mcp_types.InputRequiredResult):
+        return gate  # 2026-07-28: client asks the user, then re-calls
+    approved, reason = gate
+    if not approved:
+        return {"applied": False, "reason": reason, "policy_id": policy_id}
+
+    payload = await client.post(
+        f"/dataservice/template/policy/vsmart/deactivate/{policy_id}", {}
+    )
+    task_id = payload.get("id") if isinstance(payload, dict) else None
+    logger.info("vSmart policy %s deactivation accepted as task %s", policy_id, task_id)
+    return {
+        "applied": True,
+        "reason": reason,
+        "policy_id": policy_id,
+        "policy_name": target.get("policyName"),
+        "task_id": task_id,
+        "note": "vManage accepted the request. Call wait_for_task(task_id) to "
+                "follow it to completion before treating the policy as inactive.",
     }
 
 

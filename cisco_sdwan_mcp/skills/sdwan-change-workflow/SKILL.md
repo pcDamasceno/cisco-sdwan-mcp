@@ -1,6 +1,6 @@
 ---
 name: sdwan-change-workflow
-description: Make a configuration change on Cisco SD-WAN safely with cisco-sdwan-mcp - editing a config group parcel or CLI add-on and deploying it, attaching a device template, or activating a centralized policy. Use whenever the user asks to change, push, deploy, attach or activate anything, and before any tool whose name starts with update_, deploy_, attach_ or activate_.
+description: Make a configuration change on Cisco SD-WAN safely with cisco-sdwan-mcp - editing a config group parcel or CLI add-on and deploying it, attaching a device template, or activating a centralized policy. Also covers rebooting a device and bouncing an interface. Use whenever the user asks to change, push, deploy, attach, activate, deactivate, reboot or reset anything, and before any tool whose name starts with update_, deploy_, attach_, activate_, deactivate_, reboot_ or reset_.
 ---
 
 # Safe SD-WAN change workflow
@@ -21,7 +21,7 @@ for the user.
 
 | Managed by | Change with | Never |
 |---|---|---|
-| Config group | `update_parcel` / `update_cli_addon_config`, then `deploy_config_group` | `attach_device_template` (the server refuses it anyway) |
+| Config group | `update_parcel` / `update_cli_addon_config` / `update_config_group_device_variables`, then `deploy_config_group` | `attach_device_template` (the server refuses it anyway) |
 | Device template | `attach_device_template` | Config-group tools |
 | Nothing (CLI) | Out of scope: tell the user | n/a |
 
@@ -45,6 +45,11 @@ for the user.
   `get_parcel_schema(...)`.
 - `update_parcel(..., updates={"dot.path": value})` or
   `update_cli_addon_config(profile_id, config, mode="append")`.
+- A value that differs per device (hostname, system IP, interface address) is
+  a device variable, not a parcel field: read it with
+  `get_config_group_device_variables(group, device_ids=[...])`, change it with
+  `update_config_group_device_variables(group, device, updates={"name": value})`.
+  A parcel edit affects every device in the group; a variable only one.
 
 This changes vManage only. Members now show `configGroupUpToDate: false`.
 Nothing reached a device yet.
@@ -77,6 +82,25 @@ Revert the edit with the same tool and the baseline values, deploy again to
 the affected devices, and verify. If the device lost its control connections,
 vManage cannot reach it: say so plainly. Recovery is then a console or
 out-of-band job for the user, not something these tools can do.
+
+A policy activation is reverted by activating the previous policy again. Only
+when there was none before, `deactivate_vsmart_policy(policy_id)` removes the
+active one: the fabric then runs with no centralized policy at all.
+
+## Device actions: reboot and interface reset
+
+These change state, not configuration, and take effect at once.
+
+- `reset_interface(device, interface)` shuts one port and brings it back. On
+  a transport (VPN 0) interface the control connections and tunnels using it
+  drop for the duration. Use it for a port that is stuck, not as a first
+  step: read `get_interfaces(device, vpn_id="0")` first.
+- `reboot_device(device)` takes the whole router down for several minutes. If
+  the site has a second router, run `check_device_health` on it first: it
+  will carry the site alone. Follow with `wait_for_task(task_id)`.
+
+Both need the device's exact name and refuse controllers. One device at a
+time; run `check_device_health(device)` afterwards.
 
 ## On the approval prompt
 

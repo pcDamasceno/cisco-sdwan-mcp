@@ -40,6 +40,8 @@ READ_TOOLS = {
 WRITE_TOOLS = {
     "attach_device_template", "activate_vsmart_policy", "get_task_status",
     "update_parcel", "update_cli_addon_config", "deploy_config_group",
+    "update_config_group_device_variables", "deactivate_vsmart_policy",
+    "reboot_device", "reset_interface",
 }
 
 

@@ -408,3 +408,120 @@ async def deploy_config_group(
         "task_id": task_id,
         "note": DEPLOY_NOTE,
     }
+
+
+@sdwan_tool
+async def update_config_group_device_variables(
+    group: str,
+    device: str,
+    updates: dict[str, Any],
+    ctx: Context,
+    confirm: bool = False,
+) -> dict:
+    """Change one device's variable values in a config group.
+
+    For per-device settings a config group leaves as variables: hostname,
+    system IP, site ID, interface addressing. This changes vManage's intended
+    configuration only — nothing reaches the device until
+    ``deploy_config_group``. Read the current values with
+    ``get_config_group_device_variables`` first; only variables the device
+    already has can be set.
+
+    Args:
+        group: The config group's name or ID.
+        device: The member device (UUID, hostname or device IP).
+        updates: ``{"variable_name": new_value}``. Keep each value's type
+            (number, boolean, text) as ``get_config_group_device_variables``
+            shows it.
+        confirm: Approve the change when the client cannot prompt
+            interactively. Ignored when elicitation is available.
+    """
+    if not updates:
+        return {"error": "NoUpdates",
+                "message": "updates is empty — nothing to change."}
+
+    client = await get_client()
+    record = await resolve_config_group(client, group)
+    group_id = record.get("id")
+    variables_path = f"{CONFIG_GROUP_PATH}/{group_id}/device/variables"
+
+    associated = await client.get(f"{CONFIG_GROUP_PATH}/{group_id}/device/associate")
+    members = [m for m in (associated or {}).get("devices", [])
+               if isinstance(m, dict)]
+    member = next(
+        (m for m in members
+         if str(m.get("id", "")).lower() == device.strip().lower()
+         or match_device(m, device)),
+        None,
+    )
+    if member is None:
+        return {
+            "error": "DeviceNotInGroup",
+            "message": f"Not associated with {record.get('name')!r}: {device}.",
+            "members": [{"id": m.get("id"), "host-name": m.get("host-name")}
+                        for m in members],
+        }
+
+    payload = await client.get(variables_path)
+    payload = payload if isinstance(payload, dict) else {}
+    variables = next(
+        (d.get("variables") or [] for d in payload.get("devices", [])
+         if str(d.get("device-id")) == str(member["id"])),
+        [],
+    )
+    current = {v.get("name"): v.get("value") for v in variables}
+
+    unknown = sorted(set(updates) - set(current))
+    if unknown:
+        return {
+            "error": "UnknownVariable",
+            "message": f"{member.get('host-name')} has no variable named "
+                       f"{', '.join(unknown)} in {record.get('name')!r}.",
+            "variables": sorted(current),
+        }
+
+    changes = [{"name": name, "old": current[name], "new": value}
+               for name, value in updates.items() if current[name] != value]
+    hostname = str(member.get("host-name") or member["id"])
+    if not changes:
+        return {"applied": False, "device": hostname,
+                "reason": "Every value already matches — nothing to change."}
+
+    gate = await _confirmed(
+        ctx,
+        f"Set {len(changes)} variable(s) for {hostname} in config group "
+        f"{record.get('name')!r}: "
+        + "; ".join(f"{c['name']}: {c['old']!r} → {c['new']!r}" for c in changes)
+        + ". This changes vManage's intended configuration only; nothing "
+          "reaches the device until the group is deployed. Proceed?",
+        confirm,
+    )
+    if isinstance(gate, mcp_types.InputRequiredResult):
+        return gate  # 2026-07-28: client asks the user, then re-calls
+    approved, reason = gate
+    if not approved:
+        return {"applied": False, "reason": reason, "group_id": group_id}
+
+    # The device's whole variable list goes back, changed values included:
+    # correct whether vManage merges the list or replaces it.
+    response = await client.put(variables_path, {
+        "solution": payload.get("family") or record.get("solution"),
+        "devices": [{
+            "device-id": member["id"],
+            "variables": [{**v, "value": updates.get(v.get("name"), v.get("value"))}
+                          for v in variables],
+        }],
+    })
+    logger.info("Config group %s: %d variable(s) updated for %s",
+                group_id, len(changes), hostname)
+    return {
+        "applied": True,
+        "reason": reason,
+        "group": record.get("name"),
+        "group_id": group_id,
+        "device": hostname,
+        "changes": changes,
+        "response": response,
+        "note": "The values are updated in vManage only. Run "
+                "deploy_config_group for this device to push them.",
+    }

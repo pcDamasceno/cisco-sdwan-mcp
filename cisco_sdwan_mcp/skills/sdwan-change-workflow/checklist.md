@@ -15,7 +15,7 @@ Copy this into the conversation and tick each line as you go.
 - [ ] Rollback values written down (old parcel values / old CLI lines / old policy)
 
 ## Change
-- [ ] Edit applied (`update_parcel` / `update_cli_addon_config`): diff shown to the user
+- [ ] Edit applied (`update_parcel` / `update_cli_addon_config` / `update_config_group_device_variables`): diff shown to the user
 - [ ] Device variables checked (`get_config_group_device_variables`)
 - [ ] Deployed to the first device only, if the change is risky
 - [ ] Deployed to the rest
