@@ -69,7 +69,6 @@ class VManageSettings:
     #: verification, or a path to a CA bundle.
     verify: bool | str
     timeout: float
-    page_size: int
 
     @property
     def host(self) -> str:
@@ -115,7 +114,6 @@ def load_settings() -> VManageSettings:
         password=password,
         verify=verify,
         timeout=_env_float("SDWAN_TIMEOUT", DEFAULT_TIMEOUT),
-        page_size=_env_int("SDWAN_PAGE_SIZE", DEFAULT_PAGE_SIZE),
     )
 
 
@@ -126,3 +124,12 @@ def writes_enabled() -> bool:
     so it can be evaluated at import time, before credentials are required.
     """
     return _env_bool("SDWAN_ENABLE_WRITES", False)
+
+
+def page_size() -> int:
+    """Default cap on records per tool call (``SDWAN_PAGE_SIZE``).
+
+    Read directly from the environment, like :func:`writes_enabled`: it
+    becomes the tools' default ``limit`` while they are being imported.
+    """
+    return _env_int("SDWAN_PAGE_SIZE", DEFAULT_PAGE_SIZE)

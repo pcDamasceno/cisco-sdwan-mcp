@@ -11,13 +11,19 @@ paths and parameters the client sent.
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Callable
 
 import httpx
 import pytest
 
-from cisco_sdwan_mcp.sdwan.client import VManageClient, set_client
-from cisco_sdwan_mcp.sdwan.config import VManageSettings
+# Keep a developer's .env out of the tests: the package loads it on import and
+# some settings (SDWAN_PAGE_SIZE) are read right then. os.devnull is not a
+# regular file, so the loader skips it.
+os.environ["SDWAN_ENV_FILE"] = os.devnull
+
+from cisco_sdwan_mcp.sdwan.client import VManageClient, set_client  # noqa: E402
+from cisco_sdwan_mcp.sdwan.config import VManageSettings  # noqa: E402
 
 LOGIN_PAGE = "<html><body><form id='loginForm'></form></body></html>"
 
@@ -29,7 +35,6 @@ def settings(**overrides: Any) -> VManageSettings:
         "password": "secret",
         "verify": True,
         "timeout": 5.0,
-        "page_size": 100,
     }
     base.update(overrides)
     return VManageSettings(**base)
@@ -85,6 +90,8 @@ class FakeVManage:
             if self.token is None:
                 return httpx.Response(404)
             return httpx.Response(200, text=self.token)
+        if path == "/logout":
+            return httpx.Response(302, headers={"location": "/"})
 
         self._data_requests += 1
         if self.expire_after is not None and self._data_requests > self.expire_after:
@@ -140,8 +147,6 @@ def vmanage_factory() -> Callable[..., tuple[FakeVManage, VManageClient]]:
 @pytest.fixture(autouse=True)
 def clean_sdwan_env(monkeypatch):
     """Keep ambient SDWAN_*/MCP_AUTH* variables out of the tests."""
-    import os
-
     for key in list(os.environ):
         if key.startswith(("SDWAN_", "MCP_AUTH")):
             monkeypatch.delenv(key, raising=False)

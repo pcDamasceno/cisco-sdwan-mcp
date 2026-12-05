@@ -744,6 +744,7 @@ for the shared helpers rather than reimplementing them:
 | `project(records, fields)` | Trim wide records to what matters |
 | `envelope(records, limit=...)` | Add `count`/`returned`/truncation notes |
 | `build_query(hours=..., rules=...)` | Build the JSON `query` param alarms/events/statistics need |
+| `fetch_window(path, hours=..., size=...)` | Newest records of a time window plus the window's real total, for `envelope(total=...)` |
 | `count_by(records, field)` | Tally a field into a summary |
 
 The docstring is what the model reads to decide whether to call your tool —

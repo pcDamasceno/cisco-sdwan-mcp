@@ -129,6 +129,19 @@ def test_write_gate_ignores_ambiguous_values():
     assert WRITE_TOOLS <= _registered_tools(SDWAN_ENABLE_WRITES="yes")
 
 
+def test_page_size_setting_becomes_the_default_limit():
+    # Read while the tools are imported, so it needs a fresh interpreter too.
+    env = {**os.environ, "PYTHONPATH": str(REPO_ROOT),
+           "SDWAN_ENV_FILE": os.devnull, "SDWAN_PAGE_SIZE": "25"}
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "from cisco_sdwan_mcp.sdwan.formatting import DEFAULT_LIMIT; print(DEFAULT_LIMIT)"],
+        cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=120,
+    )
+
+    assert result.stdout.strip() == "25", result.stderr
+
+
 # ---------------------------------------------------------------------------
 # Unauthenticated routes
 # ---------------------------------------------------------------------------

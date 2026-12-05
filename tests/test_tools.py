@@ -234,11 +234,52 @@ async def test_list_alarms_rejects_an_unknown_severity(vmanage):
     assert result["error"] == "InvalidSeverity"
 
 
-async def test_list_alarms_active_only(vmanage):
-    result = await call("list_alarms", {"active_only": True})
+async def test_list_alarms_active_only_is_filtered_by_vmanage(vmanage):
+    # Filtering here, after vManage has cut the list, would miss active alarms.
+    fake, _ = vmanage
 
-    assert result["count"] == 1
-    assert result["data"][0]["component"] == "BFD"
+    await call("list_alarms", {"active_only": True})
+
+    query = json.loads(fake.last_request_for("/dataservice/alarms").url.params["query"])
+    assert query["query"]["rules"][1] == {
+        "value": ["true"], "field": "active", "type": "boolean", "operator": "in"}
+
+
+async def test_count_is_the_real_total_when_vmanage_cuts_the_list(vmanage_factory):
+    # vManage returns the newest `size` rows and does not say how many it left
+    # out; the paged endpoint does, in pageInfo.totalCount.
+    rows = [{"name": f"t{i}", "loss_percentage": 0} for i in range(100)]
+    fake, _ = vmanage_factory({
+        **READ_ROUTES,
+        "/dataservice/statistics/approute": {"data": rows},
+        "/dataservice/statistics/approute/page": {
+            "data": rows[:1], "pageInfo": {"count": 1, "totalCount": 126}},
+    })
+
+    result = await call("get_tunnel_statistics")
+
+    assert (result["count"], result["returned"]) == (126, 100)
+    assert result["truncated"] is True
+    assert fake.last_request_for("/dataservice/statistics/approute/page").url.params["count"] == "1"
+
+
+async def test_a_list_vmanage_did_not_cut_costs_no_second_request(vmanage):
+    fake, _ = vmanage
+
+    result = await call("list_alarms")
+
+    assert result["count"] == 2 and "truncated" not in result
+    assert "/dataservice/alarms/page" not in fake.paths()
+
+
+async def test_fractional_hours_are_rounded_up_and_reported(vmanage):
+    fake, _ = vmanage
+
+    result = await call("list_alarms", {"hours": 0.5})
+
+    query = json.loads(fake.last_request_for("/dataservice/alarms").url.params["query"])
+    assert query["query"]["rules"][0]["value"] == ["1"]
+    assert result["window_hours"] == 1
 
 
 async def test_get_alarm_summary_ranks_affected_devices(vmanage):
@@ -279,7 +320,7 @@ async def test_find_degraded_tunnels_reports_each_tunnel_once(vmanage_factory, m
 
     # Newest first, as vManage returns them: one tunnel breaching in three
     # samples, another healthy.
-    vmanage_factory({**READ_ROUTES, "/dataservice/statistics/approute": {"data": [
+    fake, _ = vmanage_factory({**READ_ROUTES, "/dataservice/statistics/approute": {"data": [
         sample("A", 4.0), sample("B", 0.0), sample("A", 9.0), sample("A", 3.0)]}})
 
     result = await call("find_degraded_tunnels", {"hours": 1})
@@ -292,7 +333,15 @@ async def test_find_degraded_tunnels_reports_each_tunnel_once(vmanage_factory, m
 
     # When the window holds more samples than are read, the result says so.
     monkeypatch.setattr(statistics_tools, "SAMPLE_CAP", 4)
-    assert "incomplete" in await call("find_degraded_tunnels", {"hours": 1})
+    fake.routes["/dataservice/statistics/approute/page"] = {
+        "pageInfo": {"totalCount": 9}}
+    result = await call("find_degraded_tunnels", {"hours": 1})
+    assert "4 of the 9 samples" in result["incomplete"]
+
+    # A window that holds exactly as many as were read is complete.
+    fake.routes["/dataservice/statistics/approute/page"] = {
+        "pageInfo": {"totalCount": 4}}
+    assert "incomplete" not in await call("find_degraded_tunnels", {"hours": 1})
 
 
 async def test_find_degraded_tunnels_respects_custom_thresholds(vmanage):

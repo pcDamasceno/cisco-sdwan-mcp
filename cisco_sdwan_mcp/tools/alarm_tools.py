@@ -10,20 +10,21 @@ takes an explicit ``hours``.
 
 from __future__ import annotations
 
-from cisco_sdwan_mcp.sdwan.client import get_client
 from cisco_sdwan_mcp.sdwan.formatting import (
     ALARM_FIELDS,
     DEFAULT_LIMIT,
     EVENT_FIELDS,
-    build_query,
     count_by,
     envelope,
     project,
     string_rule,
+    whole_hours,
 )
-from cisco_sdwan_mcp.tools._helpers import sdwan_tool
+from cisco_sdwan_mcp.tools._helpers import VMANAGE_MAX_ROWS, fetch_window, sdwan_tool
 
 SEVERITIES = ("critical", "major", "medium", "minor")
+ACTIVE_RULE = {"value": ["true"], "field": "active", "type": "boolean", "operator": "in"}
+SUMMARY_CAP = 1000  # alarms read per get_alarm_summary call
 
 
 @sdwan_tool
@@ -37,13 +38,15 @@ async def list_alarms(
     """List fabric alarms raised in a recent time window.
 
     Args:
-        hours: How far back to look. Defaults to the last 24 hours.
+        hours: How far back to look, rounded up to whole hours. Defaults to
+            the last 24 hours.
         severity: Comma-separated severities to include — any of
             "critical", "major", "medium", "minor". Empty means all.
         active_only: Only return alarms that are still active (not cleared).
         detailed: Return every field vManage reports.
         limit: Maximum alarms to return.
     """
+    hours = whole_hours(hours)
     rules = []
     if severity:
         wanted = [s.strip().lower() for s in severity.split(",") if s.strip()]
@@ -58,18 +61,19 @@ async def list_alarms(
         # case-insensitive tool input, but send the controller's canonical form.
         rules.append(string_rule("severity", [severity.title() for severity in wanted]))
 
-    client = await get_client()
-    records = await client.get_data(
-        "/dataservice/alarms",
-        {"query": build_query(hours=hours, rules=rules, size=max(limit, DEFAULT_LIMIT))},
-    )
-
     if active_only:
-        records = [r for r in records if r.get("active") is True]
+        # Asked of vManage, not filtered here: filtering after vManage has cut
+        # the list would miss active alarms beyond the cut.
+        rules.append(ACTIVE_RULE)
+
+    records, total = await fetch_window(
+        "/dataservice/alarms", hours=hours, rules=rules, size=max(limit, DEFAULT_LIMIT)
+    )
 
     return envelope(
         project(records, ALARM_FIELDS, detailed=detailed),
         limit=limit,
+        total=total,
         window_hours=hours,
         by_severity=count_by(records, "severity"),
         by_component=count_by(records, "component"),
@@ -84,23 +88,30 @@ async def get_alarm_summary(hours: float = 24) -> dict:
     which severity is worth pulling in full.
 
     Args:
-        hours: How far back to look. Defaults to the last 24 hours.
+        hours: How far back to look, rounded up to whole hours. Defaults to
+            the last 24 hours.
     """
-    client = await get_client()
-    records = await client.get_data(
-        "/dataservice/alarms", {"query": build_query(hours=hours, size=1000)}
+    hours = whole_hours(hours)
+    records, total = await fetch_window(
+        "/dataservice/alarms", hours=hours, size=SUMMARY_CAP
     )
 
     active = [r for r in records if r.get("active") is True]
-    return {
+    result = {
         "window_hours": hours,
-        "total_alarms": len(records),
+        "total_alarms": total,
         "active_alarms": len(active),
         "by_severity": count_by(records, "severity"),
         "by_component": count_by(records, "component"),
         "top_rules": dict(list(count_by(records, "rule_name_display").items())[:10]),
         "most_affected_devices": dict(list(count_by(records, "host_name").items())[:10]),
     }
+    if total > len(records):
+        result["incomplete"] = (
+            f"active_alarms and the breakdowns cover only the newest "
+            f"{len(records)} of {total} alarms. Use a shorter window for full coverage."
+        )
+    return result
 
 
 @sdwan_tool
@@ -118,8 +129,8 @@ async def list_events(
     become alarms.
 
     Args:
-        hours: How far back to look. Defaults to the last 6 hours, since
-            events are high volume.
+        hours: How far back to look, rounded up to whole hours. Defaults to
+            the last 6 hours, since events are high volume.
         severity: Comma-separated levels — "critical", "major", "minor". Empty
             means all.
         component: Filter by component, e.g. "BFD", "OMP", "System". Matched
@@ -127,6 +138,7 @@ async def list_events(
         detailed: Return every field vManage reports.
         limit: Maximum events to return.
     """
+    hours = whole_hours(hours)
     rules = []
     if severity:
         wanted = [s.strip().lower() for s in severity.split(",") if s.strip()]
@@ -134,10 +146,10 @@ async def list_events(
     if component:
         rules.append(string_rule("component", [component.strip()]))
 
-    client = await get_client()
-    records = await client.get_data(
-        "/dataservice/event",
-        {"query": build_query(hours=hours, rules=rules, size=max(limit, DEFAULT_LIMIT))},
+    # The event endpoint ignores ``size``: it answers with every event in the
+    # window, up to vManage's own maximum.
+    records, total = await fetch_window(
+        "/dataservice/event", hours=hours, rules=rules, size=VMANAGE_MAX_ROWS
     )
 
     extra = {}
@@ -151,6 +163,7 @@ async def list_events(
     return envelope(
         project(records, EVENT_FIELDS, detailed=detailed),
         limit=limit,
+        total=total,
         window_hours=hours,
         by_severity=count_by(records, "severity_level"),
         by_component=count_by(records, "component"),
