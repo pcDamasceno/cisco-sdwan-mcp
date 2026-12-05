@@ -18,6 +18,7 @@ from tests.sample_data import DEVICES, READ_ROUTES
 import cisco_sdwan_mcp.prompts  # noqa: F401
 import cisco_sdwan_mcp.resources  # noqa: F401
 import cisco_sdwan_mcp.tools  # noqa: F401
+from cisco_sdwan_mcp.tools import statistics_tools
 
 
 async def call(name: str, args: dict | None = None):
@@ -169,6 +170,29 @@ async def test_check_device_health_survives_a_failing_subsystem(vmanage_factory)
     # The BFD poll failed, but system status and control connections still report.
     assert result["control_connections"]["total"] == 2
     assert result["bfd_sessions"]["total"] == 0
+    # A poll vManage could not answer is reported as that, not as "no tunnels".
+    assert any("Could not check BFD sessions" in p for p in result["problems"])
+    assert not any("No BFD sessions reported" in p for p in result["problems"])
+
+
+async def test_check_device_health_judges_controllers_as_controllers(vmanage_factory):
+    orchestrator = "/dataservice/device/orchestrator/connections"
+    fake, _ = vmanage_factory({
+        **READ_ROUTES,
+        "/dataservice/device": {"data": DEVICES + [{
+            "host-name": "VBOND1", "system-ip": "10.0.0.3", "device-type": "vbond"}]},
+        orchestrator: {"data": [{"peer-type": "vedge", "state": "up"}]},
+    })
+
+    vsmart = await call("check_device_health", {"device": "VSMART1"})
+    vbond = await call("check_device_health", {"device": "VBOND1"})
+
+    # Controllers build no data-plane tunnels: BFD is neither polled nor missed.
+    assert "/dataservice/device/bfd/sessions" not in fake.paths()
+    assert not any("BFD" in p for p in vsmart["problems"] + vbond["problems"])
+    # A vBond's control sessions live under a different endpoint.
+    assert vbond["control_connections"] == {"total": 1, "by_state": {"up": 1}}
+    assert vbond["healthy"] is True
 
 
 async def test_get_system_status_without_data_explains_why(vmanage_factory):
@@ -225,6 +249,15 @@ async def test_get_alarm_summary_ranks_affected_devices(vmanage):
     assert result["most_affected_devices"] == {"BR2-EDGE1": 2}
 
 
+async def test_list_events_explains_an_empty_component_filter(vmanage):
+    # vManage matches component names exactly, so "bfd" silently finds nothing.
+    filtered = await call("list_events", {"component": "bfd"})
+    unfiltered = await call("list_events", {})
+
+    assert filtered["count"] == 0 and "capitals" in filtered["hint"]
+    assert "hint" not in unfiltered
+
+
 # ---------------------------------------------------------------------------
 # Statistics
 # ---------------------------------------------------------------------------
@@ -238,6 +271,28 @@ async def test_find_degraded_tunnels_flags_breaches_worst_first(vmanage):
     assert any("loss 7.50%" in b for b in worst["breaches"])
     assert any("latency 310.0ms" in b for b in worst["breaches"])
     assert result["tunnels_examined"] == 2
+
+
+async def test_find_degraded_tunnels_reports_each_tunnel_once(vmanage_factory, monkeypatch):
+    def sample(name, loss):
+        return {"name": name, "loss_percentage": loss, "latency": 10, "jitter": 1}
+
+    # Newest first, as vManage returns them: one tunnel breaching in three
+    # samples, another healthy.
+    vmanage_factory({**READ_ROUTES, "/dataservice/statistics/approute": {"data": [
+        sample("A", 4.0), sample("B", 0.0), sample("A", 9.0), sample("A", 3.0)]}})
+
+    result = await call("find_degraded_tunnels", {"hours": 1})
+
+    assert result["count"] == 1
+    assert result["data"][0]["loss_percentage"] == 9.0  # its worst sample
+    assert result["data"][0]["breaching_samples"] == 3
+    assert (result["tunnels_examined"], result["samples_examined"]) == (2, 4)
+    assert "incomplete" not in result
+
+    # When the window holds more samples than are read, the result says so.
+    monkeypatch.setattr(statistics_tools, "SAMPLE_CAP", 4)
+    assert "incomplete" in await call("find_degraded_tunnels", {"hours": 1})
 
 
 async def test_find_degraded_tunnels_respects_custom_thresholds(vmanage):

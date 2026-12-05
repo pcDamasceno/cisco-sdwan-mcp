@@ -26,7 +26,11 @@ from cisco_sdwan_mcp.sdwan.formatting import (
     envelope,
     project,
 )
-from cisco_sdwan_mcp.tools._helpers import resolve_device_id, sdwan_tool
+from cisco_sdwan_mcp.tools._helpers import (
+    resolve_device_id,
+    resolve_device_record,
+    sdwan_tool,
+)
 
 
 @sdwan_tool
@@ -193,30 +197,40 @@ async def get_system_status(device: str, detailed: bool = False) -> dict:
     }
 
 
-async def _assess_health(system_ip: str, label: str) -> dict:
+async def _assess_health(system_ip: str, label: str, device_type: str = "vedge") -> dict:
     """Poll one device's system status, control connections and BFD; list problems."""
     client = await get_client()
+    kind = device_type.lower()
+    failed: dict[str, str] = {}
 
-    async def safe(path: str) -> list[dict]:
-        """One subsystem being unreachable should not sink the whole report."""
+    async def poll(what: str, path: str) -> list[dict]:
+        """One poll failing should not sink the whole report — but it is not "empty"."""
         try:
             return await client.get_data(path, {"deviceId": system_ip})
-        except SDWANError:
+        except SDWANError as exc:
+            failed[what] = str(exc).splitlines()[0][:160]
             return []
 
-    status = await safe("/dataservice/device/system/status")
-    control = await safe("/dataservice/device/control/connections")
-    bfd = await safe("/dataservice/device/bfd/sessions")
+    status = await poll("system status", "/dataservice/device/system/status")
+    # A vBond reports its control sessions as orchestrator connections.
+    control = await poll(
+        "control connections",
+        "/dataservice/device/orchestrator/connections" if kind == "vbond"
+        else "/dataservice/device/control/connections",
+    )
+    # Only WAN edges build data-plane tunnels: controllers have no BFD sessions.
+    bfd = await poll("BFD sessions", "/dataservice/device/bfd/sessions") if kind == "vedge" else []
 
     control_states = count_by(control, "state")
     bfd_states = count_by(bfd, "state")
     control_up = control_states.get("up", 0)
     bfd_up = bfd_states.get("up", 0)
 
-    problems: list[str] = []
-    if not status:
+    # A poll vManage could not answer says nothing about the device itself.
+    problems = [f"Could not check {what}: {reason}" for what, reason in failed.items()]
+    if not status and "system status" not in failed:
         problems.append("Device did not answer the system status poll — likely unreachable.")
-    if not control:
+    if not control and "control connections" not in failed:
         problems.append("No control connections reported — device is isolated from the controllers.")
     elif control_up < len(control):
         problems.append(
@@ -227,7 +241,7 @@ async def _assess_health(system_ip: str, label: str) -> dict:
             f"{len(bfd) - bfd_up} of {len(bfd)} BFD sessions are down — "
             "some site-to-site paths are unusable."
         )
-    if not bfd:
+    if not bfd and kind == "vedge" and "BFD sessions" not in failed:
         problems.append("No BFD sessions reported — no data-plane tunnels are established.")
 
     return {
@@ -252,8 +266,9 @@ async def check_device_health(device: str) -> dict:
     Args:
         device: Hostname, system IP or chassis number.
     """
-    system_ip = await resolve_device_id(device)
-    return await _assess_health(system_ip, device)
+    record = await resolve_device_record(device)
+    system_ip = str(record.get("system-ip") or record.get("deviceId"))
+    return await _assess_health(system_ip, device, str(record.get("device-type") or "vedge"))
 
 
 MAX_SWEEP_DEVICES = 500
@@ -275,8 +290,8 @@ async def sweep_fabric_health(ctx: Context, device_type: str = "vedge",
 
     Args:
         device_type: "vedge" (default, edge routers), "vsmart", "vbond",
-            "vmanage", or empty for all. Controllers have no BFD sessions, so
-            sweep them separately.
+            "vmanage", or empty for all. Controllers are checked on system
+            status and control connections only: they have no BFD sessions.
         site_id: Restrict to one site.
         concurrency: Devices polled at once (1–10). Keep it low on busy vManages.
         max_devices: Stop after this many devices (cap 500).
@@ -305,7 +320,8 @@ async def sweep_fabric_health(ctx: Context, device_type: str = "vedge",
                       "problems": ["vManage reports the device unreachable — not polled."]}
         else:
             async with semaphore:
-                result = await _assess_health(system_ip, name)
+                result = await _assess_health(
+                    system_ip, name, str(record.get("device-type") or "vedge"))
         result["site-id"] = record.get("site-id")
         results.append(result)
         await ctx.report_progress(

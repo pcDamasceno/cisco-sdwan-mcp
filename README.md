@@ -336,7 +336,7 @@ round trip to the edge. Prefer `check_device_health` over three separate calls.
 
 | Tool | What it answers |
 |---|---|
-| `find_degraded_tunnels(hours, max_loss_percent, max_latency_ms, max_jitter_ms)` | Tunnels breaching thresholds, worst first, each saying which threshold it broke. |
+| `find_degraded_tunnels(hours, max_loss_percent, max_latency_ms, max_jitter_ms)` | Tunnels breaching thresholds, worst first: one row per tunnel with its worst sample, the thresholds it broke and how many samples breached. Says `incomplete` when the window held more samples than it reads. |
 | `get_tunnel_statistics(device, hours)` | Raw per-tunnel loss/latency/jitter/vQoE. |
 | `get_interface_statistics(device, hours, interface_name)` | Historical throughput and error counters. |
 

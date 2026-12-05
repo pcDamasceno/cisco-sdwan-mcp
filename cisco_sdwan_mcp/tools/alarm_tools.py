@@ -122,7 +122,8 @@ async def list_events(
             events are high volume.
         severity: Comma-separated levels — "critical", "major", "minor". Empty
             means all.
-        component: Filter by component, e.g. "BFD", "OMP", "System".
+        component: Filter by component, e.g. "BFD", "OMP", "System". Matched
+            exactly, capitals included.
         detailed: Return every field vManage reports.
         limit: Maximum events to return.
     """
@@ -139,10 +140,19 @@ async def list_events(
         {"query": build_query(hours=hours, rules=rules, size=max(limit, DEFAULT_LIMIT))},
     )
 
+    extra = {}
+    if component and not records:
+        # vManage matches the component exactly: "bfd" finds nothing, "BFD" does.
+        extra["hint"] = (
+            f"No events for component {component!r}. vManage matches the name "
+            'exactly, capitals included (e.g. "BFD", "OMP", "System"). Call '
+            "again without the filter and read by_component for the names in use."
+        )
     return envelope(
         project(records, EVENT_FIELDS, detailed=detailed),
         limit=limit,
         window_hours=hours,
         by_severity=count_by(records, "severity_level"),
         by_component=count_by(records, "component"),
+        **extra,
     )

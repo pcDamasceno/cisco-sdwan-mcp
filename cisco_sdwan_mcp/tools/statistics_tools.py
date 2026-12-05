@@ -65,6 +65,9 @@ async def get_tunnel_statistics(
     )
 
 
+SAMPLE_CAP = 2000  # statistics samples read per call
+
+
 @sdwan_tool
 async def find_degraded_tunnels(
     hours: float = 1,
@@ -76,7 +79,13 @@ async def find_degraded_tunnels(
     """Find tunnels breaching loss, latency or jitter thresholds, worst first.
 
     Answers "which paths are hurting" without the caller post-processing a
-    fabric-wide statistics dump. Each result says which thresholds it broke.
+    fabric-wide statistics dump. One row per tunnel: its worst sample in the
+    window, the thresholds that sample broke, and ``breaching_samples`` (how
+    many of its samples breached — one means a spike, many means sustained).
+
+    vManage keeps one sample per tunnel roughly every ten minutes. At most
+    the newest 2000 samples are read; when the window holds more, the result
+    carries ``incomplete`` and a shorter ``hours`` is needed for full coverage.
 
     Args:
         hours: How far back to look. Defaults to the last hour.
@@ -87,10 +96,10 @@ async def find_degraded_tunnels(
     """
     client = await get_client()
     records = await client.get_data(
-        APPROUTE_PATH, {"query": build_query(hours=hours, size=2000)}
+        APPROUTE_PATH, {"query": build_query(hours=hours, size=SAMPLE_CAP)}
     )
 
-    degraded = []
+    worst: dict[str, dict] = {}  # tunnel name -> its worst breaching sample
     for record in records:
         loss = _as_float(record.get("loss_percentage"))
         latency = _as_float(record.get("latency"))
@@ -106,32 +115,43 @@ async def find_degraded_tunnels(
         if not breaches:
             continue
 
-        degraded.append(
-            {
-                "tunnel": record.get("name"),
-                "local_system_ip": record.get("local_system_ip"),
-                "remote_system_ip": record.get("remote_system_ip"),
-                "local_color": record.get("local_color"),
-                "remote_color": record.get("remote_color"),
-                "loss_percentage": loss,
-                "latency_ms": latency,
-                "jitter_ms": jitter,
-                "vqoe_score": _as_float(record.get("vqoe_score")),
-                "breaches": breaches,
-                # Rank by loss first — it degrades traffic faster than latency.
-                "_severity": (loss or 0) * 10 + (latency or 0) / 10 + (jitter or 0) / 10,
-            }
-        )
+        name = str(record.get("name"))
+        seen = worst.get(name)
+        sample = {
+            "tunnel": record.get("name"),
+            "local_system_ip": record.get("local_system_ip"),
+            "remote_system_ip": record.get("remote_system_ip"),
+            "local_color": record.get("local_color"),
+            "remote_color": record.get("remote_color"),
+            "loss_percentage": loss,
+            "latency_ms": latency,
+            "jitter_ms": jitter,
+            "vqoe_score": _as_float(record.get("vqoe_score")),
+            "breaches": breaches,
+            # Rank by loss first — it degrades traffic faster than latency.
+            "_severity": (loss or 0) * 10 + (latency or 0) / 10 + (jitter or 0) / 10,
+        }
+        if seen is None or sample["_severity"] > seen["_severity"]:
+            worst[name] = sample
+        worst[name]["breaching_samples"] = (seen["breaching_samples"] if seen else 0) + 1
 
-    degraded.sort(key=lambda t: t["_severity"], reverse=True)
+    degraded = sorted(worst.values(), key=lambda t: t["_severity"], reverse=True)
     for tunnel in degraded:
         del tunnel["_severity"]
 
+    extra = {}
+    if len(records) >= SAMPLE_CAP:
+        extra["incomplete"] = (
+            f"Only the newest {SAMPLE_CAP} samples were read, which is less than "
+            f"the whole {hours}-hour window. Use a shorter window for full coverage."
+        )
     return envelope(
         degraded,
         limit=limit,
         window_hours=hours,
-        tunnels_examined=len(records),
+        tunnels_examined=len({r.get("name") for r in records}),
+        samples_examined=len(records),
+        **extra,
         thresholds={
             "max_loss_percent": max_loss_percent,
             "max_latency_ms": max_latency_ms,

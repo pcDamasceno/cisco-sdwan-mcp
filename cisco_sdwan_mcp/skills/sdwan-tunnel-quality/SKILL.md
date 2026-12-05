@@ -11,7 +11,10 @@ what points to the cause: one circuit, one site, one device, or one provider.
 ## 1. What is breaching now
 
 `find_degraded_tunnels(hours=1)` returns the tunnels over the thresholds, worst
-first, each with the thresholds it broke. Defaults: loss > 2 %, latency
+first, each with the thresholds its worst sample broke and `breaching_samples`
+(1 is a spike; most of the window is sustained). If the result has
+`incomplete`, the window held more samples than the tool reads: shorten
+`hours` before concluding that nothing is wrong. Defaults: loss > 2 %, latency
 > 150 ms, jitter > 30 ms. Tighten them for real-time traffic (see
 `references/sla-starting-points.md`), for example
 `find_degraded_tunnels(hours=1, max_loss_percent=1, max_jitter_ms=20)`.
