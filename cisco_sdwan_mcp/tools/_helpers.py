@@ -17,14 +17,15 @@ from __future__ import annotations
 
 import functools
 import logging
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Sequence
 
 from cisco_sdwan_mcp import background
 from cisco_sdwan_mcp.mcp import mcp
 from cisco_sdwan_mcp.sdwan.client import get_client
 from cisco_sdwan_mcp.sdwan.errors import SDWANError
-from cisco_sdwan_mcp.sdwan.formatting import match_device
-from cisco_sdwan_mcp.tools._device_picker import NeedsInput, pick_device
+from cisco_sdwan_mcp.sdwan.formatting import build_query, match_device
+from cisco_sdwan_mcp.tools._approval import NeedsInput
+from cisco_sdwan_mcp.tools._device_picker import pick_device
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ def sdwan_tool(fn: Callable[..., Awaitable[Any]] | None = None, *, task: bool = 
                 return await fn(*args, **kwargs)
             except NeedsInput as ask:
                 # MCP 2026-07-28: asking the user is this leg's result; the
-                # client re-sends the call with the answer (_device_picker.py).
+                # client re-sends the call with the answer (_approval.py, _device_picker.py).
                 return ask.result
             except SDWANError as exc:
                 logger.warning("%s failed: %s", fn.__name__, exc)
@@ -92,3 +93,30 @@ async def resolve_device_id(device: str) -> str:
     if not system_ip:
         raise SDWANError(f"vManage reports no system IP for {device!r}.")
     return str(system_ip)
+
+
+async def fetch_window(path: str, *, hours: float, size: int,
+                       rules: Sequence[dict] = ()) -> tuple[list[dict], int]:
+    """The newest ``size`` records of a look-back window, and the window's real total.
+
+    For the alarm, event and statistics endpoints. vManage cuts the list at
+    ``size`` without saying how many it left out; only the paged endpoint
+    reports ``totalCount`` (and it lists oldest first, so it cannot replace
+    this call). A full list therefore costs one more request, for one row.
+    """
+    client = await get_client()
+    records = await client.get_data(
+        path, {"query": build_query(hours=hours, rules=rules, size=size)}
+    )
+    total = len(records)
+    if total >= size:
+        total = max(total, await window_total(
+            client, path, build_query(hours=hours, rules=rules)))
+    return records, total
+
+
+async def window_total(client, path: str, query: str) -> int:
+    """How many records match ``query``; costs one row of the paged endpoint."""
+    page = await client.get(f"{path}/page", {"query": query, "count": 1})
+    info = page.get("pageInfo") if isinstance(page, dict) else None
+    return int((info or {}).get("totalCount") or 0)

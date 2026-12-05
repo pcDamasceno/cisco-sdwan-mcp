@@ -15,7 +15,6 @@ import asyncio
 import json
 
 import httpx
-import mcp.types as mcp_types
 import pytest
 from fastmcp import Client, Context, FastMCP
 
@@ -207,10 +206,7 @@ async def test_a_write_cannot_be_approved_from_inside_a_task():
 
     @server.tool(task=True)
     async def risky(ctx: Context) -> dict:
-        gate = await require_approval(ctx, "Deploy?", confirm=True)
-        if isinstance(gate, mcp_types.InputRequiredResult):
-            return {"asked": True}
-        approved, reason = gate
+        approved, reason = await require_approval(ctx, "Deploy?", confirm=True)
         if approved:
             writes.append("pushed")
         return {"applied": approved, "reason": reason}

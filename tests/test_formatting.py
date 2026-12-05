@@ -70,6 +70,24 @@ def test_build_query_encodes_the_lookback_window():
     assert rule["value"] == ["24"]
 
 
+def test_build_query_rounds_the_window_up_to_whole_hours():
+    # vManage rejects 0 and has no fractions; int() used to turn 0.5 into 0.
+    def window(hours):
+        return json.loads(build_query(hours=hours))["query"]["rules"][0]["value"]
+
+    assert window(0.5) == ["1"]
+    assert window(1.9) == ["2"]
+    assert window(24) == ["24"]
+
+
+def test_envelope_reports_a_total_larger_than_what_was_fetched():
+    # vManage cut the list at 3; the window really holds 126.
+    result = envelope([{"n": i} for i in range(3)], limit=3, total=126)
+
+    assert (result["count"], result["returned"]) == (126, 3)
+    assert result["truncated"] is True and "3 of 126" in result["note"]
+
+
 def test_build_query_combines_rules_with_and():
     query = json.loads(
         build_query(hours=6, rules=[string_rule("severity", ["critical"])])

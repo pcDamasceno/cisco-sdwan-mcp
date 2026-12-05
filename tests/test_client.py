@@ -9,12 +9,14 @@ sail past a wrong password and fail confusingly on the first data call.
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 import pytest
 
 from cisco_sdwan_mcp.sdwan.client import VManageClient, extract_data
 from cisco_sdwan_mcp.sdwan.errors import APIError, AuthenticationError
-from tests.conftest import LOGIN_PAGE, FakeVManage, make_client
+from tests.conftest import LOGIN_PAGE, FakeVManage, make_client, settings
 
 
 async def test_login_captures_cookie_and_token():
@@ -91,6 +93,41 @@ async def test_expired_session_triggers_one_reauth_and_retry():
     await client.close()
 
 
+async def test_logout_ends_the_session_and_the_next_request_logs_in_again():
+    fake = FakeVManage({"/dataservice/device": {"data": []}})
+    client = make_client(fake)
+    await client.logout()  # no session yet: nothing to end
+    assert fake.paths() == []
+
+    await client.get_data("/dataservice/device")
+    await client.logout()
+
+    goodbye = fake.requests[-1]
+    assert goodbye.url.path == "/logout"
+    # A dead controller must not hold up shutdown for the whole request timeout.
+    assert goodbye.extensions["timeout"]["read"] == 5.0
+    await client.get_data("/dataservice/device")
+    assert fake.login_count == 2
+    await client.close()
+
+
+async def test_logout_gives_up_quietly_when_vmanage_is_unreachable():
+    def vmanage(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/logout":
+            raise httpx.ConnectError("connection refused")
+        if request.url.path == "/j_security_check":
+            return httpx.Response(200, headers={"set-cookie": "JSESSIONID=s1; Path=/"})
+        return httpx.Response(200, text="token")
+
+    client = VManageClient(settings(), transport=httpx.MockTransport(vmanage))
+    await client.login()
+
+    await client.logout()  # must not raise: the server is shutting down
+
+    assert client._authenticated is False
+    await client.close()
+
+
 async def test_http_error_surfaces_vmanage_message():
     fake = FakeVManage(
         {
@@ -116,6 +153,42 @@ async def test_forbidden_reports_a_permissions_problem():
 
     with pytest.raises(AuthenticationError, match="may lack the required role"):
         await client.get_data("/dataservice/template/device")
+    # The session that answered 403 is still alive on vManage: it is closed
+    # before the new login, so forbidden calls do not pile up sessions.
+    assert fake.paths().index("/logout") < len(fake.paths()) - 1
+    assert fake.paths().count("/logout") == fake.login_count - 1
+    await client.close()
+
+
+async def test_concurrent_calls_on_an_expired_session_log_in_once():
+    state = {"logins": 0, "live": None}
+
+    async def vmanage(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0)  # let the ten calls interleave
+        path = request.url.path
+        if path == "/j_security_check":
+            state["logins"] += 1
+            state["live"] = f"s{state['logins']}"
+            return httpx.Response(
+                200, headers={"set-cookie": f"JSESSIONID={state['live']}; Path=/"})
+        if path == "/dataservice/client/token":
+            return httpx.Response(200, text="token")
+        if path == "/logout":
+            return httpx.Response(302)
+        if f"JSESSIONID={state['live']}" not in request.headers.get("cookie", ""):
+            return httpx.Response(200, text=LOGIN_PAGE,
+                                  headers={"content-type": "text/html"})
+        return httpx.Response(200, json={"data": [{"host-name": "BR1"}]})
+
+    client = VManageClient(settings(), transport=httpx.MockTransport(vmanage))
+    await client.get_data("/dataservice/device")
+    state["live"] = None  # vManage's idle timeout ends the session
+
+    results = await asyncio.gather(
+        *(client.get_data("/dataservice/device") for _ in range(10)))
+
+    assert all(r == [{"host-name": "BR1"}] for r in results)
+    assert state["logins"] == 2  # not one login per waiting call
     await client.close()
 
 

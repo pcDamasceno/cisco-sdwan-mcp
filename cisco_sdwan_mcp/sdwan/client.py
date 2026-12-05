@@ -36,6 +36,10 @@ logger = logging.getLogger(__name__)
 DATASERVICE = "/dataservice"
 _TOKEN_PATH = f"{DATASERVICE}/client/token"
 _LOGIN_PATH = "/j_security_check"
+_LOGOUT_PATH = "/logout"
+#: Seconds to wait for vManage to confirm a logout. It is a courtesy: a slow or
+#: dead controller must not hold up a re-login or the server's shutdown.
+_LOGOUT_TIMEOUT = 5.0
 
 
 def _is_login_page(response: httpx.Response) -> bool:
@@ -72,6 +76,9 @@ class VManageClient:
         )
         self._token: str | None = None
         self._authenticated = False
+        #: Count of logins. A call that waited for the lock compares it to see
+        #: that another call has already logged in again.
+        self._logins = 0
         self._lock = asyncio.Lock()
 
     # -- transport ----------------------------------------------------------
@@ -125,6 +132,7 @@ class VManageClient:
 
         self._token = await self._fetch_token()
         self._authenticated = True
+        self._logins += 1
         logger.info(
             "Authenticated to vManage %s as %s (csrf token: %s)",
             self.settings.host,
@@ -150,23 +158,40 @@ class VManageClient:
             if not self._authenticated:
                 await self.login()
 
-    async def _reauthenticate(self) -> None:
+    async def _reauthenticate(self, seen: int) -> None:
+        """Log in again, unless a concurrent call did since login number ``seen``."""
         async with self._lock:
-            self._authenticated = False
-            self._token = None
-            self._client.cookies.clear()
+            if self._logins != seen:
+                return
+            # Close the old session first: a 403 comes from one that is still
+            # alive, and vManage limits sessions per account.
+            await self._end_session()
             await self.login()
+
+    async def _end_session(self) -> None:
+        """Tell vManage the session is over and forget it. Caller holds the lock.
+
+        Best effort: a controller that does not answer, or refuses the POST,
+        ends the session itself later.
+        """
+        try:
+            await self._send("POST", _LOGOUT_PATH, params=None, json=None,
+                             timeout=_LOGOUT_TIMEOUT)
+        except APIError:
+            pass
+        self._authenticated = False
+        self._token = None
+        self._client.cookies.clear()
+
+    async def logout(self) -> None:
+        """End the vManage session, if there is one. The next request logs in again."""
+        async with self._lock:
+            if self._authenticated:
+                await self._end_session()
 
     async def close(self) -> None:
         await self._client.aclose()
         self._authenticated = False
-
-    async def __aenter__(self) -> "VManageClient":
-        await self._ensure_session()
-        return self
-
-    async def __aexit__(self, *_exc: object) -> None:
-        await self.close()
 
     # -- requests -----------------------------------------------------------
     async def request(
@@ -183,11 +208,12 @@ class VManageClient:
         session as expired.
         """
         await self._ensure_session()
+        seen = self._logins
 
         response = await self._send(method, path, params=params, json=json)
         if self._session_expired(response):
             logger.info("vManage session expired — re-authenticating and retrying.")
-            await self._reauthenticate()
+            await self._reauthenticate(seen)
             response = await self._send(method, path, params=params, json=json)
 
         return self._decode(response, method, path)
@@ -199,12 +225,14 @@ class VManageClient:
         *,
         params: dict[str, Any] | None,
         json: Any,
+        timeout: Any = httpx.USE_CLIENT_DEFAULT,
     ) -> httpx.Response:
         headers = {"Accept": "application/json"}
         if self._token:
             headers["X-XSRF-TOKEN"] = self._token
         return await self._http(
-            method.upper(), path, params=params, json=json, headers=headers
+            method.upper(), path, params=params, json=json, headers=headers,
+            timeout=timeout,
         )
 
     @staticmethod
@@ -307,12 +335,10 @@ async def get_client() -> VManageClient:
     return _client
 
 
-async def reset_client() -> None:
-    """Dispose of the shared client (used by tests and on shutdown)."""
-    global _client
+async def logout_client() -> None:
+    """End the shared client's vManage session. The server calls this when it stops."""
     if _client is not None:
-        await _client.close()
-        _client = None
+        await _client.logout()
 
 
 def set_client(client: VManageClient | None) -> None:

@@ -10,16 +10,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from cisco_sdwan_mcp.sdwan.client import get_client
 from cisco_sdwan_mcp.sdwan.formatting import (
     APPROUTE_FIELDS,
     DEFAULT_LIMIT,
-    build_query,
     envelope,
     project,
     string_rule,
+    whole_hours,
 )
-from cisco_sdwan_mcp.tools._helpers import resolve_device_id, sdwan_tool
+from cisco_sdwan_mcp.tools._helpers import fetch_window, resolve_device_id, sdwan_tool
 
 APPROUTE_PATH = "/dataservice/statistics/approute"
 
@@ -43,10 +42,12 @@ async def get_tunnel_statistics(
     Args:
         device: Restrict to tunnels originating on one device (hostname or
             system IP). Empty means the whole fabric.
-        hours: How far back to look. Defaults to the last hour.
+        hours: How far back to look, rounded up to whole hours. Defaults to
+            the last hour.
         detailed: Return every field vManage reports.
         limit: Maximum tunnel records to return.
     """
+    hours = whole_hours(hours)
     rules = []
     context: dict[str, Any] = {"window_hours": hours}
     if device:
@@ -54,14 +55,13 @@ async def get_tunnel_statistics(
         rules.append(string_rule("local_system_ip", [system_ip]))
         context.update(device=device, system_ip=system_ip)
 
-    client = await get_client()
-    records = await client.get_data(
-        APPROUTE_PATH,
-        {"query": build_query(hours=hours, rules=rules, size=max(limit, DEFAULT_LIMIT))},
+    records, total = await fetch_window(
+        APPROUTE_PATH, hours=hours, rules=rules, size=max(limit, DEFAULT_LIMIT)
     )
 
     return envelope(
-        project(records, APPROUTE_FIELDS, detailed=detailed), limit=limit, **context
+        project(records, APPROUTE_FIELDS, detailed=detailed),
+        limit=limit, total=total, **context
     )
 
 
@@ -88,16 +88,15 @@ async def find_degraded_tunnels(
     carries ``incomplete`` and a shorter ``hours`` is needed for full coverage.
 
     Args:
-        hours: How far back to look. Defaults to the last hour.
+        hours: How far back to look, rounded up to whole hours. Defaults to
+            the last hour.
         max_loss_percent: Loss above this percentage counts as degraded.
         max_latency_ms: Latency above this many milliseconds counts as degraded.
         max_jitter_ms: Jitter above this many milliseconds counts as degraded.
         limit: Maximum degraded tunnels to return.
     """
-    client = await get_client()
-    records = await client.get_data(
-        APPROUTE_PATH, {"query": build_query(hours=hours, size=SAMPLE_CAP)}
-    )
+    hours = whole_hours(hours)
+    records, total = await fetch_window(APPROUTE_PATH, hours=hours, size=SAMPLE_CAP)
 
     worst: dict[str, dict] = {}  # tunnel name -> its worst breaching sample
     for record in records:
@@ -140,10 +139,10 @@ async def find_degraded_tunnels(
         del tunnel["_severity"]
 
     extra = {}
-    if len(records) >= SAMPLE_CAP:
+    if total > len(records):
         extra["incomplete"] = (
-            f"Only the newest {SAMPLE_CAP} samples were read, which is less than "
-            f"the whole {hours}-hour window. Use a shorter window for full coverage."
+            f"Only the newest {len(records)} of the {total} samples in the "
+            f"{hours}-hour window were read. Use a shorter window for full coverage."
         )
     return envelope(
         degraded,
@@ -172,20 +171,21 @@ async def get_interface_statistics(
 
     Args:
         device: Hostname, system IP or chassis number.
-        hours: How far back to look. Defaults to the last hour.
+        hours: How far back to look, rounded up to whole hours. Defaults to
+            the last hour.
         interface_name: Restrict to one interface, e.g. "GigabitEthernet1".
         detailed: Return every field vManage reports.
         limit: Maximum records to return.
     """
+    hours = whole_hours(hours)
     system_ip = await resolve_device_id(device)
     rules = [string_rule("vdevice_name", [system_ip])]
     if interface_name:
         rules.append(string_rule("interface", [interface_name.strip()]))
 
-    client = await get_client()
-    records = await client.get_data(
-        "/dataservice/statistics/interface",
-        {"query": build_query(hours=hours, rules=rules, size=max(limit, DEFAULT_LIMIT))},
+    records, total = await fetch_window(
+        "/dataservice/statistics/interface", hours=hours, rules=rules,
+        size=max(limit, DEFAULT_LIMIT),
     )
 
     fields = (
@@ -196,6 +196,7 @@ async def get_interface_statistics(
     return envelope(
         project(records, fields, detailed=detailed),
         limit=limit,
+        total=total,
         device=device,
         system_ip=system_ip,
         window_hours=hours,

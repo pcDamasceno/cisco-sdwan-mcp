@@ -13,11 +13,15 @@ its alarm, event and statistics endpoints expect.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Iterable, Sequence
 
+from cisco_sdwan_mcp.sdwan.config import page_size
+
 #: Cap on records returned by a single tool call, so one broad question cannot
-#: flood the model's context. Tools expose it as a ``limit`` argument.
-DEFAULT_LIMIT = 100
+#: flood the model's context. Tools expose it as a ``limit`` argument; the
+#: operator sets the default with ``SDWAN_PAGE_SIZE``.
+DEFAULT_LIMIT = page_size()
 
 
 def project(
@@ -62,17 +66,27 @@ def envelope(
     I looked at".
     """
     total = len(records) if total is None else total
-    rows, was_truncated = truncate(records, limit)
+    rows, _ = truncate(records, limit)
     result: dict[str, Any] = {"count": total, "returned": len(rows)}
     result.update(context)
     result["data"] = rows
-    if was_truncated:
+    # ``total`` can exceed what was fetched: vManage cuts long lists itself.
+    if total > len(rows):
         result["truncated"] = True
         result["note"] = (
             f"Showing the first {len(rows)} of {total} records. "
             "Raise `limit` or narrow the filters to see more."
         )
     return result
+
+
+def whole_hours(hours: float) -> int:
+    """Round a look-back window up to whole hours, at least 1.
+
+    vManage's ``last_n_hours`` rule rejects 0 and has no fractions, so 0.5
+    becomes 1 and 1.9 becomes 2: the window never misses what was asked for.
+    """
+    return max(1, math.ceil(hours))
 
 
 def build_query(
@@ -95,7 +109,7 @@ def build_query(
     if hours is not None:
         all_rules.append(
             {
-                "value": [str(int(hours))],
+                "value": [str(whole_hours(hours))],
                 "field": "entry_time",
                 "type": "date",
                 "operator": "last_n_hours",

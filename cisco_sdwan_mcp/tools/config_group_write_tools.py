@@ -21,19 +21,18 @@ import json
 import logging
 from typing import Any
 
-import mcp.types as mcp_types
 from fastmcp import Context
 
 from cisco_sdwan_mcp.sdwan.client import get_client
+from cisco_sdwan_mcp.tools._approval import require_approval
 from cisco_sdwan_mcp.tools._helpers import sdwan_tool
 from cisco_sdwan_mcp.tools.config_group_tools import (
     CONFIG_GROUP_PATH,
     FEATURE_PROFILE_BASE,
+    find_member,
     parcel_tree,
     resolve_config_group,
 )
-from cisco_sdwan_mcp.tools.config_tools import _confirmed
-from cisco_sdwan_mcp.sdwan.formatting import match_device
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +40,14 @@ DEPLOY_NOTE = (
     "vManage accepted the request. Call wait_for_task(task_id) to follow it "
     "to completion, then diff get_device_running_config against the "
     "pre-change output."
+)
+# An older client waits inside the tool call while the user reads the prompt.
+# Writing the copy that was read before that wait would undo an edit a
+# colleague made meanwhile, so every edit reads again after the approval.
+CHANGED_REASON = (
+    "Not applied: this configuration changed in vManage while the approval "
+    "was open, and writing now would undo that change. Nothing was written. "
+    "Run the tool again to review the current values."
 )
 EDIT_NOTE = (
     "The profile is updated in vManage only — affected devices now show "
@@ -152,18 +159,17 @@ async def update_parcel(
         f"{c['path']}: {json.dumps(c['before'])} -> {json.dumps(c['after'])}"
         for c in changes
     )
-    gate = await _confirmed(
+    approved, reason = await require_approval(
         ctx,
         f"Update parcel {payload.get('name')!r} ({ptype}/{path}) in profile "
         f"{profile_id}: {summary}. Devices only pick this up on the next "
         "deploy_config_group. Proceed?",
         confirm,
     )
-    if isinstance(gate, mcp_types.InputRequiredResult):
-        return gate  # 2026-07-28: client asks the user, then re-calls
-    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "parcel_id": parcel_id}
+    if await client.get(url) != current:
+        return {"applied": False, "reason": CHANGED_REASON, "parcel_id": parcel_id}
 
     response = await client.put(url, {
         "name": payload.get("name"),
@@ -278,19 +284,19 @@ async def update_cli_addon_config(
             "parcel_id": parcel_id,
         }
 
-    gate = await _confirmed(
+    approved, reason = await require_approval(
         ctx,
         f"{mode.capitalize()} CLI add-on {profile.get('profileName')!r}:\n{diff}\n"
         "These lines merge verbatim into device config on the next "
         "deploy_config_group. Proceed?",
         confirm,
     )
-    if isinstance(gate, mcp_types.InputRequiredResult):
-        return gate  # 2026-07-28: client asks the user, then re-calls
-    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason,
                 "profile_id": pid, "parcel_id": parcel_id, "diff": diff}
+    if await client.get(url) != current:
+        return {"applied": False, "reason": CHANGED_REASON,
+                "profile_id": pid, "parcel_id": parcel_id}
 
     response = await client.put(url, {
         "name": payload.get("name"),
@@ -349,12 +355,7 @@ async def deploy_config_group(
     targets: dict[str, dict] = {}
     unmatched = []
     for identifier in device_ids:
-        member = next(
-            (m for m in members
-             if str(m.get("id", "")).lower() == identifier.strip().lower()
-             or match_device(m, identifier)),
-            None,
-        )
+        member = find_member(members, identifier)
         if member is None:
             unmatched.append(identifier)
         else:
@@ -378,16 +379,13 @@ async def deploy_config_group(
         }
 
     hostnames = [str(m.get("host-name")) for m in targets.values()]
-    gate = await _confirmed(
+    approved, reason = await require_approval(
         ctx,
         f"Deploy config group {record.get('name')!r} to {len(targets)} "
         f"device(s): {', '.join(hostnames)}. This pushes configuration to "
         "production devices. Proceed?",
         confirm,
     )
-    if isinstance(gate, mcp_types.InputRequiredResult):
-        return gate  # 2026-07-28: client asks the user, then re-calls
-    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "group_id": group_id}
 
@@ -448,12 +446,7 @@ async def update_config_group_device_variables(
     associated = await client.get(f"{CONFIG_GROUP_PATH}/{group_id}/device/associate")
     members = [m for m in (associated or {}).get("devices", [])
                if isinstance(m, dict)]
-    member = next(
-        (m for m in members
-         if str(m.get("id", "")).lower() == device.strip().lower()
-         or match_device(m, device)),
-        None,
-    )
+    member = find_member(members, device)
     if member is None:
         return {
             "error": "DeviceNotInGroup",
@@ -487,7 +480,7 @@ async def update_config_group_device_variables(
         return {"applied": False, "device": hostname,
                 "reason": "Every value already matches — nothing to change."}
 
-    gate = await _confirmed(
+    approved, reason = await require_approval(
         ctx,
         f"Set {len(changes)} variable(s) for {hostname} in config group "
         f"{record.get('name')!r}: "
@@ -496,11 +489,10 @@ async def update_config_group_device_variables(
           "reaches the device until the group is deployed. Proceed?",
         confirm,
     )
-    if isinstance(gate, mcp_types.InputRequiredResult):
-        return gate  # 2026-07-28: client asks the user, then re-calls
-    approved, reason = gate
     if not approved:
         return {"applied": False, "reason": reason, "group_id": group_id}
+    if await client.get(variables_path) != payload:
+        return {"applied": False, "reason": CHANGED_REASON, "group_id": group_id}
 
     # The device's whole variable list goes back, changed values included:
     # correct whether vManage merges the list or replaces it.
