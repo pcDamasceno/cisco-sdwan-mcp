@@ -3,6 +3,7 @@ Shared FastMCP server instance.
 """
 
 import os
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 
@@ -14,7 +15,11 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from cisco_sdwan_mcp import background
 from cisco_sdwan_mcp.auth import build_auth_provider
 
-README_PATH = Path(__file__).resolve().parents[1] / "README.md"
+# An installed wheel carries the README inside the package (pyproject's
+# force-include); a checkout and the Docker image keep it one level up.
+README_PATH = Path(__file__).with_name("README.md")
+if not README_PATH.exists():
+    README_PATH = Path(__file__).resolve().parents[1] / "README.md"
 README_TEMPLATE_PATH = Path(__file__).with_name("readme_template.html")
 LOCALHOST_ORIGIN = "http://localhost:8000"
 
@@ -35,6 +40,7 @@ async def health(_request: Request) -> Response:
     return JSONResponse({"status": "ok", "server": mcp.name})
 
 
+@lru_cache(maxsize=1)  # "/" needs no login: convert the README once, not per request
 def _render_readme_html(readme_markdown: str) -> str:
     body = markdown(
         readme_markdown,

@@ -10,21 +10,27 @@ takes an explicit ``hours``.
 
 from __future__ import annotations
 
+from cisco_sdwan_mcp.sdwan.client import get_client
+from cisco_sdwan_mcp.sdwan.errors import APIError
 from cisco_sdwan_mcp.sdwan.formatting import (
     ALARM_FIELDS,
     DEFAULT_LIMIT,
     EVENT_FIELDS,
+    build_query,
     count_by,
     envelope,
     project,
     string_rule,
     whole_hours,
 )
-from cisco_sdwan_mcp.tools._helpers import VMANAGE_MAX_ROWS, fetch_window, sdwan_tool
+from cisco_sdwan_mcp.tools._helpers import fetch_window, sdwan_tool, window_total
 
 SEVERITIES = ("critical", "major", "medium", "minor")
 ACTIVE_RULE = {"value": ["true"], "field": "active", "type": "boolean", "operator": "in"}
 SUMMARY_CAP = 1000  # alarms read per get_alarm_summary call
+EVENT_PATH = "/dataservice/event"
+EVENT_BATCH = 1000  # events downloaded per list_events call, unless limit asks for more
+NARROW_STEPS = 10  # count requests spent on finding a window that small
 
 
 @sdwan_tool
@@ -114,6 +120,45 @@ async def get_alarm_summary(hours: float = 24) -> dict:
     return result
 
 
+async def _newest_events(hours: int, rules: list[dict], limit: int) -> tuple[list[dict], int]:
+    """The window's newest events, ``limit`` or more when it has them, and its total.
+
+    The event list ignores ``size`` and the paged one starts at the oldest, so
+    a busy window meant downloading up to 10,000 events (12 MB) to show 100.
+    Instead the window is shortened, in minutes, until it holds little more
+    than ``limit`` events. Each try is a count request that costs one row.
+    """
+    client = await get_client()
+    query = build_query(hours=hours, rules=rules)
+    total = await window_total(client, EVENT_PATH, query)
+
+    limit = max(limit, 1)
+    cap = max(EVENT_BATCH, 2 * limit)
+    low, high = (0, 0), (hours * 60, total)  # (minutes, events) known so far
+    for step in range(NARROW_STEPS):
+        if high[1] <= cap or high[0] - low[0] < 2:
+            break
+        # First guess: as if events were spread evenly over the window, aiming
+        # between limit and cap because they never are. After that, halve.
+        share = (limit * cap) ** 0.5 / total if step == 0 else 0.5
+        minutes = min(max(low[0] + round((high[0] - low[0]) * share), low[0] + 1),
+                      high[0] - 1)
+        narrowed = build_query(rules=[{
+            "value": [str(minutes)], "field": "entry_time", "type": "date",
+            "operator": "last_n_minutes"}, *rules])
+        try:
+            found = await window_total(client, EVENT_PATH, narrowed)
+        except APIError:
+            break  # a controller without last_n_minutes: read the window as it is
+        if found < limit:
+            low = (minutes, found)
+        else:
+            high, query = (minutes, found), narrowed
+    # shortcut: a minute is the smallest window, so a burst of thousands of
+    # events in one minute is still downloaded whole; page it if that hurts.
+    return await client.get_data(EVENT_PATH, {"query": query}), total
+
+
 @sdwan_tool
 async def list_events(
     hours: float = 6,
@@ -126,7 +171,8 @@ async def list_events(
 
     Events are the raw log stream behind alarms — noisier, but they show
     transitions (interface flaps, BFD state changes, reboots) that never
-    become alarms.
+    become alarms. Only the newest events of a busy window are read; the
+    result then carries ``incomplete``, and ``count`` is still the real total.
 
     Args:
         hours: How far back to look, rounded up to whole hours. Defaults to
@@ -146,13 +192,14 @@ async def list_events(
     if component:
         rules.append(string_rule("component", [component.strip()]))
 
-    # The event endpoint ignores ``size``: it answers with every event in the
-    # window, up to vManage's own maximum.
-    records, total = await fetch_window(
-        "/dataservice/event", hours=hours, rules=rules, size=VMANAGE_MAX_ROWS
-    )
+    records, total = await _newest_events(hours, rules, limit)
 
     extra = {}
+    if total > len(records):
+        extra["incomplete"] = (
+            f"by_severity and by_component cover only the newest {len(records)} "
+            f"of {total} events. Use a shorter window or a filter for full coverage."
+        )
     if component and not records:
         # vManage matches the component exactly: "bfd" finds nothing, "BFD" does.
         extra["hint"] = (

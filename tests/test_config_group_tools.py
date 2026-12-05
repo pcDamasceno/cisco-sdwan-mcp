@@ -31,8 +31,8 @@ CLI_PARCEL_PATH = (
 DEPLOY_PATH = "/dataservice/v1/config-group/cg-0001/device/deploy"
 
 
-async def call(name: str, args: dict, *, elicit=None):
-    async with Client(mcp, elicitation_handler=elicit) as client:
+async def call(name: str, args: dict, *, elicit=None, mode: str = "auto"):
+    async with Client(mcp, elicitation_handler=elicit, mode=mode) as client:
         result = await client.call_tool(name, args)
     if getattr(result, "data", None) is not None:
         return result.data
@@ -360,3 +360,32 @@ async def test_update_device_variables_refuses_typos_no_ops_and_no_approval(vman
     assert stranger["error"] == "DeviceNotInGroup"
     assert not [r for r in fake.requests
                 if r.url.path == VARIABLES_PATH and r.method == "PUT"]
+
+
+# ---------------------------------------------------------------------------
+# An edit made in vManage while the approval prompt was open
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("tool, args, path", [
+    ("update_parcel", {"profile_type": "system", "profile_id": "prof-sys-1",
+                       "parcel_path": "global", "parcel_id": "parcel-global-1",
+                       "updates": CDP_UPDATE}, GLOBAL_PARCEL_PATH),
+    ("update_cli_addon_config", {"profile_id": "prof-cli-1", "config": CDP_CLI},
+     CLI_PARCEL_PATH),
+    (SET_VARIABLES, {"group": "CG_SITE_1", "device": "BR1-EDGE1",
+                     "updates": {"host_name": "x"}}, VARIABLES_PATH),
+])
+async def test_an_edit_made_while_the_prompt_was_open_is_not_overwritten(
+        vmanage, tool, args, path):
+    fake, _ = vmanage
+
+    async def approve_after_a_colleague_edits(message, response_type, params, ctx):
+        # An older client waits inside the tool call here. Meanwhile someone
+        # saves the same object in the vManage UI.
+        fake.routes[path] = {"payload": {"name": "theirs", "data": {}}, "devices": []}
+        return {"value": True}
+
+    result = await call(tool, args, elicit=approve_after_a_colleague_edits, mode="legacy")
+
+    assert result["applied"] is False
+    assert "changed in vManage" in result["reason"]
+    assert not [r for r in fake.requests if r.url.path == path and r.method == "PUT"]

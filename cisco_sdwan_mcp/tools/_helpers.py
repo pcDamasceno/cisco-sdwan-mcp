@@ -31,9 +31,6 @@ logger = logging.getLogger(__name__)
 
 DEVICE_PATH = "/dataservice/device"
 
-#: vManage never answers with more rows than this, whatever ``size`` asks for.
-VMANAGE_MAX_ROWS = 10_000
-
 
 def sdwan_tool(fn: Callable[..., Awaitable[Any]] | None = None, *, task: bool = False):
     """Register ``fn`` as an MCP tool with SD-WAN error handling.
@@ -113,9 +110,13 @@ async def fetch_window(path: str, *, hours: float, size: int,
     )
     total = len(records)
     if total >= size:
-        page = await client.get(
-            f"{path}/page", {"query": build_query(hours=hours, rules=rules), "count": 1}
-        )
-        info = page.get("pageInfo") if isinstance(page, dict) else None
-        total = max(total, int((info or {}).get("totalCount") or 0))
+        total = max(total, await window_total(
+            client, path, build_query(hours=hours, rules=rules)))
     return records, total
+
+
+async def window_total(client, path: str, query: str) -> int:
+    """How many records match ``query``; costs one row of the paged endpoint."""
+    page = await client.get(f"{path}/page", {"query": query, "count": 1})
+    info = page.get("pageInfo") if isinstance(page, dict) else None
+    return int((info or {}).get("totalCount") or 0)

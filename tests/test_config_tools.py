@@ -22,10 +22,18 @@ from tests.sample_data import DEVICE_TEMPLATES, VSMART_POLICIES
 import cisco_sdwan_mcp.tools.config_tools  # noqa: F401
 
 ATTACH_PATH = "/dataservice/template/device/config/attachfeature"
+INPUT_PATH = "/dataservice/template/device/config/input"
 ACTIVATE_PATH = "/dataservice/template/policy/vsmart/activate/pol-002"
+
+DEVICE_VARIABLES = [
+    {"csv-deviceId": "C8K-AAAA-0001", "csv-host-name": "BR1-EDGE1",
+     "csv-status": "complete", "//system/host-name": "BR1-EDGE1"}
+]
 
 WRITE_ROUTES = {
     "/dataservice/template/device": {"data": DEVICE_TEMPLATES},
+    # What vManage holds now for the device: only the host name differs.
+    INPUT_PATH: {"data": [{**DEVICE_VARIABLES[0], "//system/host-name": "BR1-OLD"}]},
     "/dataservice/template/policy/vsmart": {"data": VSMART_POLICIES},
     # attach_device_template consults the WAN-edge inventory to refuse
     # config-group-managed targets; none of these devices are.
@@ -38,11 +46,6 @@ WRITE_ROUTES = {
                   "activity": ["Configuration applied"]}],
     },
 }
-
-DEVICE_VARIABLES = [
-    {"csv-deviceId": "C8K-AAAA-0001", "csv-host-name": "BR1-EDGE1",
-     "csv-status": "complete", "//system/host-name": "BR1-EDGE1"}
-]
 
 
 async def call(name: str, args: dict, *, elicit=None, mode: str = "auto"):
@@ -106,6 +109,40 @@ async def test_attach_does_not_call_vmanage_when_declined(vmanage, mode):
 
     assert result["applied"] is False
     assert "Declined" in result["reason"]
+    assert ATTACH_PATH not in fake.paths()
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_attach_prompt_shows_the_template_and_the_values_that_change(vmanage, mode):
+    # The values come from the model: the user must see them before saying yes.
+    prompts = []
+
+    async def read_then_decline(message, response_type, params, ctx):
+        prompts.append(message)
+        return ElicitResult(action="decline")
+
+    await call(
+        "attach_device_template",
+        {"template_id": "tmpl-001", "device_variables": DEVICE_VARIABLES},
+        elicit=read_then_decline,
+        mode=mode,
+    )
+
+    assert "'Branch-C8000V' (tmpl-001)" in prompts[0]
+    assert "BR1-EDGE1: //system/host-name: 'BR1-OLD' → 'BR1-EDGE1'" in prompts[0]
+    assert "csv-status" not in prompts[0]  # unchanged values are left out
+
+
+async def test_attach_rejects_an_unknown_template_before_prompting(vmanage):
+    fake, _ = vmanage
+
+    result = await call(
+        "attach_device_template",
+        {"template_id": "tmpl-999", "device_variables": DEVICE_VARIABLES},
+        elicit=accept,
+    )
+
+    assert result["error"] == "TemplateNotFound"
     assert ATTACH_PATH not in fake.paths()
 
 

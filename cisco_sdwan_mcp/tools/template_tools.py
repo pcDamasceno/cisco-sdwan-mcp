@@ -146,6 +146,19 @@ async def list_policies(
     )
 
 
+async def template_input(client, template_id: str, device_ids: list[str]):
+    """The variable sheet vManage holds for these devices on this template."""
+    return await client.post(
+        "/dataservice/template/device/config/input",
+        {
+            "templateId": template_id,
+            "deviceIds": device_ids,
+            "isEdited": False,
+            "isMasterEdited": False,
+        },
+    )
+
+
 @sdwan_tool
 async def get_template_input_variables(template_id: str, device_ids: list[str]) -> dict:
     """Show the per-device variable values a template attachment would use.
@@ -158,16 +171,7 @@ async def get_template_input_variables(template_id: str, device_ids: list[str]) 
         template_id: The device template's ID.
         device_ids: Device UUIDs (chassis numbers) to generate variables for.
     """
-    client = await get_client()
-    payload = await client.post(
-        "/dataservice/template/device/config/input",
-        {
-            "templateId": template_id,
-            "deviceIds": device_ids,
-            "isEdited": False,
-            "isMasterEdited": False,
-        },
-    )
+    payload = await template_input(await get_client(), template_id, device_ids)
 
     rows = payload.get("data", []) if isinstance(payload, dict) else []
     columns = payload.get("header", {}).get("columns", []) if isinstance(payload, dict) else []

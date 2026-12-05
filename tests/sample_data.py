@@ -363,6 +363,7 @@ READ_ROUTES = {
     "/dataservice/statistics/interface": {"data": []},
     "/dataservice/alarms": {"data": ALARMS},
     "/dataservice/event": {"data": []},
+    "/dataservice/event/page": {"data": [], "pageInfo": {"totalCount": 0}},
     "/dataservice/template/device": {"data": DEVICE_TEMPLATES},
     "/dataservice/template/feature": {"data": []},
     "/dataservice/template/policy/vsmart": {"data": VSMART_POLICIES},

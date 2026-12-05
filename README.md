@@ -242,6 +242,12 @@ uses classic `elicitation/create`. On the new era the approval is bound to a
 hash of the exact prompt: if vManage state changes between the prompt and the
 answer, the user is asked again. See `tools/_approval.py`.
 
+The prompt shows what will change. `attach_device_template` names the template
+and lists every value that differs from what vManage holds now. The three edit
+tools (`update_parcel`, `update_cli_addon_config`,
+`update_config_group_device_variables`) read the object again after the
+approval and refuse to write if someone changed it meanwhile.
+
 ```bash
 SDWAN_ENABLE_WRITES=true uv run python -m cisco_sdwan_mcp.server
 ```
@@ -330,7 +336,7 @@ round trip to the edge. Prefer `check_device_health` over three separate calls.
 |---|---|
 | `get_alarm_summary(hours)` | Counts by severity and component, top rules, most affected devices. Cheap — call before listing. |
 | `list_alarms(hours, severity, active_only)` | The alarms themselves. |
-| `list_events(hours, severity, component)` | Raw event stream — noisier, but shows flaps and transitions that never became alarms. |
+| `list_events(hours, severity, component)` | Raw event stream — noisier, but shows flaps and transitions that never became alarms. Reads only the newest events of a busy window; `count` is still the real total. |
 
 ### Path quality
 
@@ -793,6 +799,7 @@ own tools.
 | `APIError: response was not valid JSON` | The endpoint doesn't exist on this vManage version — API paths vary across releases. |
 | A write tool "doesn't exist" | Expected: `SDWAN_ENABLE_WRITES` is not `true`. |
 | A write returns `applied: false` with `confirm=True` guidance | The client doesn't support MCP elicitation, so it cannot ask you to approve. |
+| An edit returns `applied: false`, "changed in vManage while the approval was open" | Someone saved the same parcel or variables while the prompt was open. Nothing was written; run the tool again to review the current values. |
 | Empty results everywhere, no error | The account may be scoped to a tenant or device group with no devices. Check `sdwan://config` and try `list_inventory`. |
 
 Set `LOG_LEVEL=DEBUG` for more detail. Note that vManage error bodies can be

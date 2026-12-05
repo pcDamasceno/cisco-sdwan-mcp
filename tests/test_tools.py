@@ -299,6 +299,52 @@ async def test_list_events_explains_an_empty_component_filter(vmanage):
     assert "hint" not in unfiltered
 
 
+def event_routes(ages, *, minutes_filter=True):
+    """A controller holding one event per age (in minutes, newest first)."""
+    def within(request):
+        rule = json.loads(request.url.params["query"])["query"]["rules"][0]
+        window = int(rule["value"][0]) * (60 if rule["operator"] == "last_n_hours" else 1)
+        return [{"entry_time": -age, "component": "BFD"} for age in ages if age < window]
+
+    def count(request):
+        if not minutes_filter and "last_n_minutes" in request.url.params["query"]:
+            return httpx.Response(400, json={"error": {"message": "Invalid operator"}})
+        return httpx.Response(
+            200, json={"data": [], "pageInfo": {"totalCount": len(within(request))}})
+
+    return {**READ_ROUTES, "/dataservice/event/page": count,
+            "/dataservice/event": lambda r: httpx.Response(200, json={"data": within(r)})}
+
+
+@pytest.mark.parametrize("ages", [
+    [i / 20 for i in range(7200)],        # steady: 20 a minute for six hours
+    [240 + i / 80 for i in range(4800)],  # one busy hour four hours ago, then quiet
+], ids=["steady", "old-burst"])
+async def test_list_events_downloads_only_the_newest_of_a_busy_window(vmanage_factory, ages):
+    # vManage ignores `size` on events: the whole window used to be downloaded.
+    fake, _ = vmanage_factory(event_routes(ages))
+
+    result = await call("list_events", {"hours": 6})
+
+    fetch = fake.last_request_for("/dataservice/event")
+    downloaded = len(fake.routes["/dataservice/event"](fetch).json()["data"])
+    assert 100 <= downloaded <= 1000
+    assert (result["count"], result["returned"]) == (len(ages), 100)
+    assert result["data"][0]["entry_time"] == -ages[0]  # the newest event comes first
+    assert f"newest {downloaded} of {len(ages)}" in result["incomplete"]
+    assert fake.paths().count("/dataservice/event/page") <= 8
+
+
+async def test_list_events_reads_the_whole_window_without_a_minutes_filter(vmanage_factory):
+    # A controller that rejects last_n_minutes still answers, as it did before.
+    fake, _ = vmanage_factory(event_routes([i / 20 for i in range(7200)], minutes_filter=False))
+
+    result = await call("list_events", {"hours": 6})
+
+    assert (result["count"], result["returned"]) == (7200, 100)
+    assert "last_n_hours" in fake.last_request_for("/dataservice/event").url.params["query"]
+
+
 # ---------------------------------------------------------------------------
 # Statistics
 # ---------------------------------------------------------------------------

@@ -41,6 +41,14 @@ DEPLOY_NOTE = (
     "to completion, then diff get_device_running_config against the "
     "pre-change output."
 )
+# An older client waits inside the tool call while the user reads the prompt.
+# Writing the copy that was read before that wait would undo an edit a
+# colleague made meanwhile, so every edit reads again after the approval.
+CHANGED_REASON = (
+    "Not applied: this configuration changed in vManage while the approval "
+    "was open, and writing now would undo that change. Nothing was written. "
+    "Run the tool again to review the current values."
+)
 EDIT_NOTE = (
     "The profile is updated in vManage only — affected devices now show "
     "configGroupUpToDate=false. Run deploy_config_group to push the change."
@@ -160,6 +168,8 @@ async def update_parcel(
     )
     if not approved:
         return {"applied": False, "reason": reason, "parcel_id": parcel_id}
+    if await client.get(url) != current:
+        return {"applied": False, "reason": CHANGED_REASON, "parcel_id": parcel_id}
 
     response = await client.put(url, {
         "name": payload.get("name"),
@@ -284,6 +294,9 @@ async def update_cli_addon_config(
     if not approved:
         return {"applied": False, "reason": reason,
                 "profile_id": pid, "parcel_id": parcel_id, "diff": diff}
+    if await client.get(url) != current:
+        return {"applied": False, "reason": CHANGED_REASON,
+                "profile_id": pid, "parcel_id": parcel_id}
 
     response = await client.put(url, {
         "name": payload.get("name"),
@@ -478,6 +491,8 @@ async def update_config_group_device_variables(
     )
     if not approved:
         return {"applied": False, "reason": reason, "group_id": group_id}
+    if await client.get(variables_path) != payload:
+        return {"applied": False, "reason": CHANGED_REASON, "group_id": group_id}
 
     # The device's whole variable list goes back, changed values included:
     # correct whether vManage merges the list or replaces it.
