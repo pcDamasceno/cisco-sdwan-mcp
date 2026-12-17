@@ -30,7 +30,7 @@ classifiers = [
 # elicitation works), so upgrades are deliberate. uv.lock pins the rest of the
 # tree. Upgrade with: uv lock --upgrade-package fastmcp --upgrade-package mcp
 dependencies = [
-    "fastmcp==4.2.6",
+    "fastmcp==4.2.10",
     "mcp==2.3.0",
     "markdown==3.11.4",
     "httpx==0.29.0",
@@ -49,7 +49,7 @@ cisco-sdwan-mcp = "cisco_sdwan_mcp.server:main"
 # Background tasks (MCP Tasks extension, SEP-2663): deploy/attach/activate
 # follow the vManage job to completion. Needs Redis for more than one replica.
 tasks = [
-    "fastmcp-tasks==4.2.6",
+    "fastmcp-tasks==4.2.10",
 ]
 dev = [
     "pytest==9.2.0",

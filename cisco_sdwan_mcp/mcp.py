@@ -6,6 +6,7 @@ import os
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from html import escape
+from importlib.metadata import version
 from pathlib import Path
 
 from fastmcp import FastMCP
@@ -42,6 +43,7 @@ async def _lifespan(_server: FastMCP):
 
 mcp = FastMCP(
     name=os.getenv("MCP_SERVER_NAME", "cisco-sdwan-mcp"),
+    version=version("cisco-sdwan-mcp"),  # unset, clients are told FastMCP's version
     auth=build_auth_provider(),
     lifespan=_lifespan,
 )

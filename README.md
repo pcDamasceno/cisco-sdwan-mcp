@@ -193,7 +193,7 @@ Everything is environment-driven; `.env.example` is the annotated reference.
 |---|---|---|
 | `MCP_SERVER_NAME` | `cisco-sdwan-mcp` | Name advertised to MCP clients |
 | `MCP_TRANSPORT` | `http` | `http` or `stdio` |
-| `MCP_HOST` | `0.0.0.0` | Bind address (HTTP only) |
+| `MCP_HOST` | `0.0.0.0` | Bind address (HTTP only). On `127.0.0.1` or `localhost`, requests for any other hostname get a `421`; behind a tunnel or reverse proxy, list the public one in `FASTMCP_HTTP_ALLOWED_HOSTS`, e.g. `["mcp.example.com"]` |
 | `MCP_PORT` | `8000` | Bind port (HTTP only) |
 | `MCP_AUTH` | `none` | How MCP *clients* authenticate to this server |
 | `LOG_LEVEL` | `INFO` | Python log level |
