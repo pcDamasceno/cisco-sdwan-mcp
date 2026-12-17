@@ -48,7 +48,7 @@ ARG EXTRAS=""
 # uv goes into the system Python, so it stays out of /opt/venv and the runtime image.
 # Minimal cisco_sdwan_mcp/ lets the build backend resolve project metadata.
 RUN mkdir -p cisco_sdwan_mcp && \
-    /usr/local/bin/pip install --no-cache-dir uv==0.9.15 && \
+    /usr/local/bin/pip install --no-cache-dir uv==0.13.17 && \
     UV_PROJECT_ENVIRONMENT=/opt/venv /usr/local/bin/uv sync --frozen --no-cache --no-editable \
         ${EXTRAS:+--extra "$EXTRAS"}
 
