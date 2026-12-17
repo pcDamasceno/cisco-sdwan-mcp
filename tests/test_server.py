@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
@@ -140,6 +141,10 @@ def test_page_size_setting_becomes_the_default_limit():
     )
 
     assert result.stdout.strip() == "25", result.stderr
+
+
+def test_server_reports_its_own_version():
+    assert mcp.version == version("cisco-sdwan-mcp")
 
 
 # ---------------------------------------------------------------------------
