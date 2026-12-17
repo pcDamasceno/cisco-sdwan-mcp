@@ -24,10 +24,10 @@ jobs:
       id-token: write # trusted publishing
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2 # exact: no floating major tags since v8
 
       - name: Check the tag matches the project version
         run: |
@@ -94,7 +94,7 @@ jobs:
       id-token: write # OIDC, proves the io.github.pcDamasceno/* namespace
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install mcp-publisher
         run: |
